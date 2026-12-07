@@ -1,3 +1,5 @@
+name: yt-learner
+
 x-app-service: &app-service
   image: ghcr.io/deeepanshu/yt-learner:${IMAGE_TAG:-local}
   env_file:
@@ -18,6 +20,7 @@ services:
     build:
       context: .
     command: yt-learner-migrate
+    profiles: ["migrate"]
     restart: "no"
 
   web:
@@ -25,9 +28,6 @@ services:
     build:
       context: .
     command: yt-learner-web
-    depends_on:
-      migrate:
-        condition: service_completed_successfully
     environment:
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel.lab:4318
       OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
@@ -40,16 +40,10 @@ services:
   worker:
     <<: *app-service
     command: yt-learner-worker
-    depends_on:
-      migrate:
-        condition: service_completed_successfully
 
   scheduler:
     <<: *app-service
     command: yt-learner-scheduler-loop
-    depends_on:
-      migrate:
-        condition: service_completed_successfully
     environment:
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel.lab:4318
       OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf

@@ -1,5 +1,6 @@
 .PHONY: sync test test-db test-db-down check run-web run-worker run-scheduler run-mcp run-mcp-http run-all \
-	docker-build docker-up docker-down docker-restart docker-logs docker-ps docker-run-scheduler
+	docker-build docker-up docker-down docker-restart docker-logs docker-ps docker-run-scheduler \
+	docker-migrate
 
 TEST_DATABASE_URL ?= postgres://yt_learner:yt_learner@127.0.0.1:55432/yt_learner_test
 
@@ -39,13 +40,16 @@ run-all:
 docker-build:
 	docker compose build web
 
-docker-up:
+docker-migrate:
+	docker compose --profile migrate run --rm migrate
+
+docker-up: docker-migrate
 	docker compose up -d --build
 
 docker-down:
 	docker compose down
 
-docker-restart:
+docker-restart: docker-migrate
 	docker compose up -d --build --force-recreate
 
 docker-logs:

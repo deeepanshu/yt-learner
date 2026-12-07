@@ -77,10 +77,13 @@ class JobQueue:
         requested_by: str,
         source: str,
         youtube_channel_id: str | None = None,
+        video_id: str | None = None,
         extra_prompt: str | None = None,
         priority: int = 0,
     ) -> Job:
         input_data: dict[str, Any] = {"video_url": video_url}
+        if video_id is not None:
+            input_data["video_id"] = video_id
         if youtube_channel_id is not None:
             input_data["youtube_channel_id"] = youtube_channel_id
         if extra_prompt is not None:
@@ -138,6 +141,26 @@ class JobQueue:
             row = conn.execute("SELECT * FROM jobs WHERE id = %s", (job_id,)).fetchone()
         if row is None:
             raise LookupError(f"Job {job_id} does not exist")
+        return self._row_to_job(row)
+
+    def pending_job_for_video(self, *, video_id: str) -> Job | None:
+        canonical_url = f"https://www.youtube.com/watch?v={video_id}"
+        with connect(self.database_url) as conn:
+            row = conn.execute(
+                """
+                SELECT * FROM jobs
+                WHERE status IN (%s, %s)
+                  AND (
+                    input_json->>'video_id' = %s
+                    OR input_json->>'video_url' = %s
+                  )
+                ORDER BY id ASC
+                LIMIT 1
+                """,
+                (STATUS_QUEUED, STATUS_RUNNING, video_id, canonical_url),
+            ).fetchone()
+        if row is None:
+            return None
         return self._row_to_job(row)
 
     def claim_next_job(self) -> Job | None:

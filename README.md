@@ -173,16 +173,19 @@ The same endpoint works with any remote MCP host that supports Streamable HTTP w
 
 English transcripts only, same constraint as the worker. Videos without captions, private/unavailable videos, or YouTube-blocked requests return a tool error.
 
-## Watched Channels
+## Watched Channels and Playlists
 
 Open `https://ytlearner.deepanshujain.me/ui` (Cloudflare Access) or `http://<host>:3004/ui` on Tailscale/LAN.
 
 Behavior:
 
 - Learn queues one video immediately; the worker calls Ollama and writes the note to Outline under `Youtube Learning / {channel name}`
-- the first sync for a newly watched YouTube channel is bootstrap-only and does not backfill existing uploads
-- later uploads are discovered through the YouTube Data API uploads playlist and enqueued once
-- discovered video ids are stored in Postgres, so restarts do not re-enqueue the same upload
+- the first sync for a newly watched channel is bootstrap-only and does not backfill existing uploads
+- the first sync for a newly watched playlist is bootstrap-only unless **Learn existing playlist videos on first poll** was checked
+- later additions are discovered through the YouTube Data API and enqueued once, whether they arrive as a channel upload or a playlist item
+- discovered video ids are stored in Postgres, so restarts do not re-enqueue the same video
+- a video that appears in both a watched channel and a watched playlist is enqueued once
+- notes are filed under the uploading channel, using the playlist item's owner channel
 - existing Outline documents are reused by an embedded video-id marker
 
 The scheduler container runs discovery once per day at `8:00 AM` Bangkok time. It only enqueues jobs; `yt-learner-worker` still needs to be running to process them.
@@ -192,6 +195,11 @@ Supported watch inputs:
 - `https://www.youtube.com/channel/<channel_id>`
 - `@handle`
 - raw YouTube channel ids that start with `UC`
+- `https://www.youtube.com/playlist?list=<playlist_id>`
+- a `watch?v=…&list=…` URL, which is treated as its playlist
+- raw playlist ids that start with `PL`, `UU`, `OL`, or `FL`
+
+Playlist watches read the public YouTube Data API, so the playlist must be **Unlisted** or **Public**. Private playlists need owner OAuth and are rejected with an error. Watch Later and watch history are not readable through the API; save those videos to a normal playlist instead.
 
 ## Observability
 
@@ -239,6 +247,6 @@ The dashboard `grafana/dashboards/yt-learner.json` is copied into Grafana on dep
 
 - Existing notes are reused by video ID.
 - If transcript fetch succeeds but Ollama extraction fails, the transcript is stored in `debug_artifacts`.
-- Channel watches use the public YouTube Data API uploads playlists and require `YOUTUBE_DATA_API_KEY`.
+- Channel and playlist watches use the public YouTube Data API and require `YOUTUBE_DATA_API_KEY`.
 - Create an ETAPI token in Trilium (Options → ETAPI) and a parent notebook, then set `TRILIUM_ETAPI_TOKEN` and `TRILIUM_PARENT_NOTE_ID`. Use the LAN URL `http://trilium.lab:8080/etapi`, not the public site.
 - Configure an Outline personal API key in `OUTLINE_API_KEY`, set `OUTLINE_COLLECTION_ID` to the target collection URL ID or UUID, and use the LAN URL `http://outline.lab:3000`. Keep the key in Komodo secrets, not Git.

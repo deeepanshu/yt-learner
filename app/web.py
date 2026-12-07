@@ -12,15 +12,21 @@ from starlette.requests import Request
 from starlette.responses import HTMLResponse, RedirectResponse, Response
 from starlette.routing import Route
 
-from app.channel_watches import WatchRepository, WatchedChannel
+from app.channel_watches import WatchRepository, WatchTarget
 from app.config import Settings, load_settings
 from app.job_queue import JobQueue
 from app.telemetry import configure_logging
-from app.youtube_channels import ResolvedYouTubeChannel, YouTubeChannelError, resolve_youtube_channel
+from app.youtube_channels import (
+    SOURCE_CHANNEL,
+    SOURCE_PLAYLIST,
+    ResolvedWatchTarget,
+    YouTubeChannelError,
+    resolve_youtube_watch_target,
+)
 from app.youtube_urls import InvalidYouTubeUrl, parse_youtube_url_or_id
 
 LOGGER = logging.getLogger(__name__)
-ChannelResolver = Callable[[str], ResolvedYouTubeChannel]
+WatchTargetResolver = Callable[[str], ResolvedWatchTarget]
 UI_PREFIX = "/ui"
 
 
@@ -30,11 +36,11 @@ class WatchWeb:
         *,
         watch_repository: WatchRepository,
         job_queue: JobQueue,
-        resolve_channel: ChannelResolver = resolve_youtube_channel,
+        resolve_target: WatchTargetResolver = resolve_youtube_watch_target,
     ) -> None:
         self.watch_repository = watch_repository
         self.job_queue = job_queue
-        self.resolve_channel = resolve_channel
+        self.resolve_target = resolve_target
 
     async def home(self, request: Request) -> HTMLResponse:
         message = request.query_params.get("message")
@@ -45,25 +51,35 @@ class WatchWeb:
     async def add_watch(self, request: Request) -> Response:
         form = await request.form()
         raw = str(form.get("channel") or "").strip()
+        backfill = str(form.get("backfill") or "").strip().lower() in {"on", "true", "1", "yes"}
         if not raw:
-            return self._redirect(error="Paste a YouTube channel URL, @handle, or channel ID.")
+            return self._redirect(error="Paste a YouTube channel URL, @handle, channel ID, or playlist URL.")
         try:
-            resolved = self.resolve_channel(raw)
-        except YouTubeChannelError:
-            LOGGER.exception("watch_ui_resolve_failed raw_channel_ref=%r", raw)
-            return self._redirect(error="I could not resolve that YouTube channel.")
+            resolved = self.resolve_target(raw)
+        except YouTubeChannelError as exc:
+            LOGGER.exception("watch_ui_resolve_failed raw_reference=%r", raw)
+            reason = str(exc).strip()
+            return self._redirect(
+                error=f"I could not resolve that watch target. {reason}" if reason else "I could not resolve that watch target."
+            )
         subscription = self.watch_repository.add_or_update_subscription(
-            youtube_channel_id=resolved.channel_id,
-            youtube_channel_ref=resolved.canonical_url,
-            youtube_channel_title=resolved.title,
+            source_type=resolved.source_type,
+            youtube_source_id=resolved.source_id,
+            youtube_source_ref=resolved.canonical_url,
+            youtube_source_title=resolved.title,
+            backfill_on_add=backfill,
         )
         LOGGER.info(
-            "watch_ui_saved subscription_id=%s youtube_channel_id=%s youtube_channel_title=%r",
+            "watch_ui_saved subscription_id=%s source_type=%s source_id=%s title=%r backfill=%s",
             subscription.id,
-            subscription.youtube_channel_id,
-            subscription.youtube_channel_title,
+            subscription.source_type,
+            subscription.youtube_source_id,
+            subscription.youtube_source_title,
+            subscription.backfill_on_add,
         )
-        return self._redirect(message=f"Watching {subscription.youtube_channel_title}.")
+        return self._redirect(
+            message=f"Watching {subscription.source_type} {subscription.youtube_source_title}."
+        )
 
     async def learn_video(self, request: Request) -> Response:
         form = await request.form()
@@ -76,6 +92,7 @@ class WatchWeb:
             return self._redirect(error="I could not parse that YouTube URL.")
         job = self.job_queue.enqueue_summarize_video(
             video_url=parsed.canonical_url,
+            video_id=parsed.video_id,
             requested_by="ui",
             source="ui_learn",
         )
@@ -95,11 +112,14 @@ class WatchWeb:
         if removed is None:
             return self._redirect(error="That watch is already gone.")
         LOGGER.info(
-            "watch_ui_removed subscription_id=%s youtube_channel_id=%s",
+            "watch_ui_removed subscription_id=%s source_type=%s source_id=%s",
             removed.id,
-            removed.youtube_channel_id,
+            removed.source_type,
+            removed.youtube_source_id,
         )
-        return self._redirect(message=f"Stopped watching {removed.youtube_channel_title}.")
+        return self._redirect(
+            message=f"Stopped watching {removed.source_type} {removed.youtube_source_title}."
+        )
 
     def _redirect(self, *, message: str | None = None, error: str | None = None) -> RedirectResponse:
         if error:
@@ -110,19 +130,26 @@ class WatchWeb:
 
     def _render_page(
         self,
-        watches: list[WatchedChannel],
+        watches: list[WatchTarget],
         *,
         message: str | None,
         error: str | None,
     ) -> str:
         rows = []
         for watch in watches:
-            status = "bootstrapped" if watch.bootstrap_completed_at else "next poll is bootstrap-only"
+            if watch.bootstrap_completed_at is None:
+                if watch.backfill_on_add:
+                    status = "next poll backfills existing items"
+                else:
+                    status = "next poll records only"
+            else:
+                status = "active"
             rows.append(
                 f"""
                 <tr>
-                  <td><a href="{html.escape(watch.youtube_channel_ref, quote=True)}">{html.escape(watch.youtube_channel_title)}</a></td>
-                  <td><code>{html.escape(watch.youtube_channel_id)}</code></td>
+                  <td>{html.escape(watch.source_type)}</td>
+                  <td><a href="{html.escape(watch.youtube_source_ref, quote=True)}">{html.escape(watch.youtube_source_title)}</a></td>
+                  <td><code>{html.escape(watch.youtube_source_id)}</code></td>
                   <td>{html.escape(status)}</td>
                   <td>
                     <form method="post" action="{UI_PREFIX}/watches/{watch.id}/delete">
@@ -133,12 +160,12 @@ class WatchWeb:
                 """
             )
         table = (
-            "<p>No watched channels yet.</p>"
+            "<p>No watched channels or playlists yet.</p>"
             if not rows
             else f"""
             <table>
               <thead>
-                <tr><th>Channel</th><th>ID</th><th>Status</th><th></th></tr>
+                <tr><th>Type</th><th>Target</th><th>ID</th><th>Status</th><th></th></tr>
               </thead>
               <tbody>
                 {''.join(rows)}
@@ -172,7 +199,7 @@ class WatchWeb:
 </head>
 <body>
   <h1>yt-learner watches</h1>
-  <p class="hint">New uploads are learned on the daily scheduler and saved to Outline. The first poll after adding a channel records the feed and does not backfill. Learn queues one video now.</p>
+  <p class="hint">New uploads and playlist additions are learned on the daily scheduler and saved to Outline. The first poll after adding a target records the feed; playlists can backfill on that poll. Learn queues one video now.</p>
   {banner}
   <form class="inline" method="post" action="{UI_PREFIX}/learn">
     <label for="url">Learn video</label>
@@ -180,14 +207,16 @@ class WatchWeb:
     <button type="submit">Learn</button>
   </form>
   <form class="inline" method="post" action="{UI_PREFIX}/watches">
-    <label for="channel">YouTube channel</label>
-    <input id="channel" name="channel" required placeholder="@handle, channel URL, or UC… id" autocomplete="off">
+    <label for="channel">YouTube channel or playlist</label>
+    <input id="channel" name="channel" required placeholder="@handle, channel URL, UC… id, or playlist URL" autocomplete="off">
+    <label><input type="checkbox" name="backfill"> Learn existing playlist videos on first poll</label>
     <button type="submit">Watch</button>
   </form>
   {table}
 </body>
 </html>
 """
+
 
 async def redirect_root(_request: Request) -> RedirectResponse:
     return RedirectResponse(url=f"{UI_PREFIX}/", status_code=303)
@@ -198,12 +227,12 @@ def create_app(
     settings: Settings | None = None,
     watch_repository: WatchRepository | None = None,
     job_queue: JobQueue | None = None,
-    resolve_channel: ChannelResolver = resolve_youtube_channel,
+    resolve_target: WatchTargetResolver = resolve_youtube_watch_target,
 ) -> Starlette:
     loaded = settings or load_settings()
     repository = watch_repository or WatchRepository(loaded.database_url)
     queue = job_queue or JobQueue(loaded.database_url)
-    web = WatchWeb(watch_repository=repository, job_queue=queue, resolve_channel=resolve_channel)
+    web = WatchWeb(watch_repository=repository, job_queue=queue, resolve_target=resolve_target)
     return Starlette(
         routes=[
             Route("/", redirect_root, methods=["GET"]),

@@ -43,3 +43,50 @@ def test_mark_done_and_failed(database_url) -> None:
     assert done.result_filename == "result.md"
     assert failed.status == STATUS_FAILED
     assert failed.error == "boom"
+
+
+def test_pending_job_for_video_matches_queued_and_running(database_url) -> None:
+    queue = JobQueue(database_url)
+    job = queue.enqueue_summarize_video(
+        video_url="https://www.youtube.com/watch?v=abc123xyz89",
+        video_id="abc123xyz89",
+        requested_by="user-1",
+        source="ui_learn",
+    )
+
+    queued = queue.pending_job_for_video(video_id="abc123xyz89")
+    assert queued is not None
+    assert queued.id == job.id
+
+    claimed = queue.claim_next_job()
+    assert claimed is not None
+    assert queue.pending_job_for_video(video_id="abc123xyz89").id == job.id
+
+    queue.mark_done(job.id, learning_record_id=None, result_filename="x.md")
+    assert queue.pending_job_for_video(video_id="abc123xyz89") is None
+
+
+def test_pending_job_for_video_matches_legacy_url_only_rows(database_url) -> None:
+    queue = JobQueue(database_url)
+    job = queue.enqueue_summarize_video(
+        video_url="https://www.youtube.com/watch?v=legacy12345",
+        requested_by="user-1",
+        source="ui_learn",
+    )
+
+    pending = queue.pending_job_for_video(video_id="legacy12345")
+
+    assert pending is not None
+    assert pending.id == job.id
+
+
+def test_pending_job_for_video_is_scoped_to_video(database_url) -> None:
+    queue = JobQueue(database_url)
+    queue.enqueue_summarize_video(
+        video_url="https://www.youtube.com/watch?v=abc123xyz89",
+        video_id="abc123xyz89",
+        requested_by="user-1",
+        source="ui_learn",
+    )
+
+    assert queue.pending_job_for_video(video_id="other123xyz") is None

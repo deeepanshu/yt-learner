@@ -112,6 +112,7 @@ class VideoProcessor:
         requested_by: str,
         extra_prompt: str | None = None,
         youtube_channel_id: str | None = None,
+        channel_title: str | None = None,
     ) -> ProcessedVideo:
         parsed = parse_youtube_url(video_url)
         prompt_hash = _prompt_hash(extra_prompt)
@@ -122,7 +123,8 @@ class VideoProcessor:
             source_key=parsed.video_id,
             record_type=record_type,
         )
-        channel_title: str | None = None
+        fallback_channel_title = channel_title
+        channel_title = None
         fetched_title: str | None = None
         try:
             metadata = self.metadata_fetcher(parsed.canonical_url)
@@ -130,6 +132,8 @@ class VideoProcessor:
             channel_title = metadata.author_name
         except VideoMetadataError:
             pass
+        if channel_title is None:
+            channel_title = fallback_channel_title
 
         if existing is not None:
             return ProcessedVideo(

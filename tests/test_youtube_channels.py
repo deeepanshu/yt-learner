@@ -1,8 +1,8 @@
 from app.youtube_channels import (
-    ResolvedYouTubeChannel,
+    ResolvedWatchTarget,
     YouTubeChannelError,
     YouTubeDataClient,
-    resolve_youtube_channel,
+    resolve_youtube_watch_target,
 )
 
 
@@ -88,10 +88,11 @@ def test_resolve_youtube_channel_uses_external_id_fallback(monkeypatch) -> None:
     """
     monkeypatch.setattr("app.youtube_channels._fetch_text", lambda url: page_html)
 
-    resolved = resolve_youtube_channel("https://www.youtube.com/@mattpocockuk")
+    resolved = resolve_youtube_watch_target("https://www.youtube.com/@mattpocockuk")
 
-    assert resolved == ResolvedYouTubeChannel(
-        channel_id="UCswG6FSbgZjbWtdf_hMLaow",
+    assert resolved == ResolvedWatchTarget(
+        source_type="channel",
+        source_id="UCswG6FSbgZjbWtdf_hMLaow",
         title="Matt Pocock",
         canonical_url="https://www.youtube.com/channel/UCswG6FSbgZjbWtdf_hMLaow",
     )
@@ -109,10 +110,11 @@ def test_resolve_youtube_channel_uses_og_url_fallback(monkeypatch) -> None:
     """
     monkeypatch.setattr("app.youtube_channels._fetch_text", lambda url: page_html)
 
-    resolved = resolve_youtube_channel("@aiengineer")
+    resolved = resolve_youtube_watch_target("@aiengineer")
 
-    assert resolved == ResolvedYouTubeChannel(
-        channel_id="UCLKPca3kwwd-B59HNr-_lvA",
+    assert resolved == ResolvedWatchTarget(
+        source_type="channel",
+        source_id="UCLKPca3kwwd-B59HNr-_lvA",
         title="AI Engineer",
         canonical_url="https://www.youtube.com/channel/UCLKPca3kwwd-B59HNr-_lvA",
     )
@@ -133,10 +135,11 @@ def test_resolve_youtube_channel_url_falls_back_to_page_when_feed_unavailable(mo
     )
     monkeypatch.setattr("app.youtube_channels._fetch_text", lambda url: page_html)
 
-    resolved = resolve_youtube_channel("https://www.youtube.com/channel/UCPGrgwfbkjTIgPoOh2q1BAg")
+    resolved = resolve_youtube_watch_target("https://www.youtube.com/channel/UCPGrgwfbkjTIgPoOh2q1BAg")
 
-    assert resolved == ResolvedYouTubeChannel(
-        channel_id="UCPGrgwfbkjTIgPoOh2q1BAg",
+    assert resolved == ResolvedWatchTarget(
+        source_type="channel",
+        source_id="UCPGrgwfbkjTIgPoOh2q1BAg",
         title="David Ondrej",
         canonical_url="https://www.youtube.com/channel/UCPGrgwfbkjTIgPoOh2q1BAg",
     )
@@ -157,10 +160,159 @@ def test_resolve_raw_channel_id_falls_back_to_page_when_feed_unavailable(monkeyp
     )
     monkeypatch.setattr("app.youtube_channels._fetch_text", lambda url: page_html)
 
-    resolved = resolve_youtube_channel("UCPGrgwfbkjTIgPoOh2q1BAg")
+    resolved = resolve_youtube_watch_target("UCPGrgwfbkjTIgPoOh2q1BAg")
 
-    assert resolved == ResolvedYouTubeChannel(
-        channel_id="UCPGrgwfbkjTIgPoOh2q1BAg",
+    assert resolved == ResolvedWatchTarget(
+        source_type="channel",
+        source_id="UCPGrgwfbkjTIgPoOh2q1BAg",
         title="David Ondrej",
         canonical_url="https://www.youtube.com/channel/UCPGrgwfbkjTIgPoOh2q1BAg",
     )
+
+
+def test_playlist_feed_paginates_and_maps_owner(monkeypatch) -> None:
+    playlist_id = "PLQGOZ4oWUTeoJdrfli__-lbMXYNPHVhcY"
+    client = YouTubeDataClient("test-key")
+    calls = []
+
+    def fake_request_json(resource, params):
+        calls.append((resource, params))
+        if resource == "playlists":
+            return {"items": [{"id": playlist_id, "snippet": {"title": "AI"}}]}
+        if "pageToken" not in params:
+            return {
+                "items": [
+                    {
+                        "snippet": {
+                            "title": "First lesson",
+                            "videoOwnerChannelId": "UCowner0000000000000000",
+                            "videoOwnerChannelTitle": "Owner Channel",
+                            "resourceId": {"kind": "youtube#video", "videoId": "video-1"},
+                        },
+                        "contentDetails": {"videoPublishedAt": "2026-06-01T00:00:00Z"},
+                    }
+                ],
+                "nextPageToken": "page-2",
+            }
+        return {
+            "items": [
+                {
+                    "snippet": {
+                        "title": "Second lesson",
+                        "resourceId": {"kind": "youtube#video", "videoId": "video-2"},
+                    },
+                    "contentDetails": {"videoPublishedAt": "2026-06-02T00:00:00Z"},
+                }
+            ]
+        }
+
+    monkeypatch.setattr(client, "_request_json", fake_request_json)
+
+    title, videos = client.fetch_playlist_feed(playlist_id)
+
+    assert title == "AI"
+    assert [(video.video_id, video.title) for video in videos] == [
+        ("video-1", "First lesson"),
+        ("video-2", "Second lesson"),
+    ]
+    assert videos[0].owner_channel_id == "UCowner0000000000000000"
+    assert videos[0].owner_channel_title == "Owner Channel"
+    assert videos[1].owner_channel_id is None
+    assert calls[1][1]["playlistId"] == playlist_id
+    assert calls[2][1]["pageToken"] == "page-2"
+    assert "pageToken" not in calls[1][1]
+
+
+def test_playlist_feed_respects_max_items(monkeypatch) -> None:
+    client = YouTubeDataClient("test-key")
+
+    def fake_request_json(resource, params):
+        if resource == "playlists":
+            return {"items": [{"id": "PLxxxxxxxxxxxxxx", "snippet": {"title": "AI"}}]}
+        return {
+            "items": [
+                {"snippet": {"title": f"Video {n}", "resourceId": {"videoId": f"video-{n}"}}}
+                for n in range(5)
+            ],
+            "nextPageToken": "more",
+        }
+
+    monkeypatch.setattr(client, "_request_json", fake_request_json)
+
+    _, videos = client.fetch_playlist_feed("PLxxxxxxxxxxxxxx", max_items=3)
+
+    assert [video.video_id for video in videos] == ["video-0", "video-1", "video-2"]
+
+
+def test_playlist_feed_skips_placeholder_items(monkeypatch) -> None:
+    client = YouTubeDataClient("test-key")
+
+    def fake_request_json(resource, params):
+        if resource == "playlists":
+            return {"items": [{"id": "PLxxxxxxxxxxxxxx", "snippet": {"title": "AI"}}]}
+        return {
+            "items": [
+                {"snippet": {"title": "Deleted video", "resourceId": {"videoId": "gone"}}},
+                {"snippet": {"title": "Private video", "resourceId": {"videoId": "hidden"}}},
+                {"snippet": {"title": "Real", "resourceId": {"videoId": "real"}}},
+            ]
+        }
+
+    monkeypatch.setattr(client, "_request_json", fake_request_json)
+
+    _, videos = client.fetch_playlist_feed("PLxxxxxxxxxxxxxx")
+
+    assert [video.video_id for video in videos] == ["real"]
+
+
+def test_playlist_feed_reports_private_playlist(monkeypatch) -> None:
+    client = YouTubeDataClient("test-key")
+    monkeypatch.setattr(client, "_request_json", lambda resource, params: {"items": []})
+
+    try:
+        client.fetch_playlist_feed("PLxxxxxxxxxxxxxx")
+    except YouTubeChannelError as exc:
+        assert "Unlisted" in str(exc)
+    else:
+        raise AssertionError("expected a private playlist to fail")
+
+
+def test_resolve_watch_target_accepts_playlist_url(monkeypatch) -> None:
+    playlist_id = "PLQGOZ4oWUTeoJdrfli__-lbMXYNPHVhcY"
+    monkeypatch.setattr(
+        "app.youtube_channels.fetch_playlist_feed",
+        lambda target, max_items=0: ("AI", []),
+    )
+
+    resolved = resolve_youtube_watch_target(f"https://www.youtube.com/playlist?list={playlist_id}")
+
+    assert resolved == ResolvedWatchTarget(
+        source_type="playlist",
+        source_id=playlist_id,
+        title="AI",
+        canonical_url=f"https://www.youtube.com/playlist?list={playlist_id}",
+    )
+
+
+def test_resolve_watch_target_accepts_watch_url_with_list(monkeypatch) -> None:
+    playlist_id = "PLQGOZ4oWUTeoJdrfli__-lbMXYNPHVhcY"
+    monkeypatch.setattr(
+        "app.youtube_channels.fetch_playlist_feed",
+        lambda target, max_items=0: ("AI", []),
+    )
+
+    resolved = resolve_youtube_watch_target(
+        f"https://www.youtube.com/watch?v=SpKtpW9TGF0&list={playlist_id}&index=3"
+    )
+
+    assert resolved.source_type == "playlist"
+    assert resolved.source_id == playlist_id
+
+
+def test_resolve_watch_target_rejects_watch_later() -> None:
+    try:
+        resolve_youtube_watch_target("https://www.youtube.com/playlist?list=WL")
+    except YouTubeChannelError as exc:
+        assert "Watch Later" in str(exc)
+    else:
+        raise AssertionError("expected Watch Later to be rejected")

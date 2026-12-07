@@ -1,4 +1,4 @@
-.PHONY: sync test test-db check run-web run-worker run-scheduler run-mcp run-mcp-http run-all \
+.PHONY: sync test test-db test-db-down check run-web run-worker run-scheduler run-mcp run-mcp-http run-all \
 	docker-build docker-up docker-down docker-restart docker-logs docker-ps docker-run-scheduler
 
 TEST_DATABASE_URL ?= postgres://yt_learner:yt_learner@127.0.0.1:55432/yt_learner_test
@@ -8,6 +8,9 @@ sync:
 
 test-db:
 	docker compose -f docker-compose.test.yml up -d --wait
+
+test-db-down:
+	docker compose -f docker-compose.test.yml down -v
 
 test: test-db
 	TEST_DATABASE_URL=$(TEST_DATABASE_URL) uv run pytest

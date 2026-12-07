@@ -37,14 +37,16 @@ def main() -> int:
     channel_count = 0
     video_count = 0
     for channel in watches.list_subscriptions(active_only=False):
-        marker = f"{CHANNEL_MARKER_PREFIX}{channel.youtube_channel_title}"
+        if channel.source_type != "channel":
+            continue
+        marker = f"{CHANNEL_MARKER_PREFIX}{channel.youtube_source_title}"
         document = find_marker(marker)
         if document is None:
             continue
         links.save(
             provider=OUTLINE_PROVIDER,
             source_type=YOUTUBE_CHANNEL_SOURCE,
-            source_key=channel.youtube_channel_id,
+            source_key=channel.youtube_source_id,
             remote_id=str(document["id"]),
         )
         outline.remove_legacy_marker(document, marker)

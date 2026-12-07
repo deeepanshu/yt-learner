@@ -8,6 +8,7 @@ import re
 from dataclasses import dataclass
 from datetime import datetime
 from urllib.error import HTTPError
+from urllib.parse import parse_qs
 from urllib.parse import urlencode
 from urllib.parse import urlparse
 from urllib.request import urlopen
@@ -20,16 +21,23 @@ TITLE_META_PATTERN = re.compile(r'<meta\s+property="og:title"\s+content="([^"]+)
 TITLE_TAG_PATTERN = re.compile(r"<title>([^<]+)</title>", re.IGNORECASE)
 EXTERNAL_ID_PATTERN = re.compile(r'"externalId":"(UC[\w-]{20,})"')
 OG_URL_PATTERN = re.compile(r'<meta\s+property="og:url"\s+content="https://www\.youtube\.com/channel/(UC[\w-]{20,})"', re.IGNORECASE)
+PLAYLIST_ITEMS_PAGE_SIZE = 50
+DEFAULT_PLAYLIST_MAX_ITEMS = 200
+SOURCE_CHANNEL = "channel"
+SOURCE_PLAYLIST = "playlist"
+SOURCE_TYPES = (SOURCE_CHANNEL, SOURCE_PLAYLIST)
+UNSUPPORTED_PLAYLIST_IDS = {"WL": "Watch Later", "HL": "Watch history"}
 LOGGER = logging.getLogger(__name__)
 
 
 class YouTubeChannelError(RuntimeError):
-    """Raised when a channel cannot be resolved or fetched."""
+    """Raised when a watch target cannot be resolved or fetched."""
 
 
 @dataclass(frozen=True)
-class ResolvedYouTubeChannel:
-    channel_id: str
+class ResolvedWatchTarget:
+    source_type: str
+    source_id: str
     title: str
     canonical_url: str
 
@@ -40,6 +48,8 @@ class ChannelFeedVideo:
     title: str
     video_url: str
     published_at: datetime | None
+    owner_channel_id: str | None = None
+    owner_channel_title: str | None = None
 
 
 class YouTubeDataClient:
@@ -90,6 +100,63 @@ class YouTubeDataClient:
             raise YouTubeChannelError(f"Unable to fetch YouTube channel {channel_id}")
         return feed
 
+    def fetch_playlist_feed(
+        self,
+        playlist_id: str,
+        *,
+        max_items: int = DEFAULT_PLAYLIST_MAX_ITEMS,
+    ) -> tuple[str, list[ChannelFeedVideo]]:
+        playlist = self._playlist_resource(playlist_id)
+        snippet = playlist.get("snippet")
+        title = str(snippet.get("title", "")).strip() if isinstance(snippet, dict) else ""
+        title = title or playlist_id
+
+        videos: list[ChannelFeedVideo] = []
+        page_token: str | None = None
+        while len(videos) < max_items:
+            params = {
+                "part": "snippet,contentDetails",
+                "playlistId": playlist_id,
+                "maxResults": str(PLAYLIST_ITEMS_PAGE_SIZE),
+            }
+            if page_token:
+                params["pageToken"] = page_token
+            response = self._request_json("playlistItems", params)
+            for item in response.get("items", []):
+                video = _playlist_item_to_feed_video(item)
+                if video is not None:
+                    videos.append(video)
+                if len(videos) >= max_items:
+                    break
+            page_token = str(response.get("nextPageToken", "") or "").strip() or None
+            if page_token is None:
+                break
+        LOGGER.info(
+            "youtube_api_playlist_fetch_succeeded playlist_id=%s video_count=%s title=%r",
+            playlist_id,
+            len(videos),
+            title,
+        )
+        return title, videos
+
+    def _playlist_resource(self, playlist_id: str) -> dict[str, object]:
+        response = self._request_json(
+            "playlists",
+            {
+                "part": "snippet,status",
+                "id": playlist_id,
+            },
+        )
+        items = response.get("items", [])
+        resource = items[0] if isinstance(items, list) and items else None
+        if not isinstance(resource, dict):
+            LOGGER.warning("youtube_api_playlist_not_found playlist_id=%s", playlist_id)
+            raise YouTubeChannelError(
+                f"Playlist {playlist_id} is private, deleted, or does not exist. "
+                "Set the playlist to Unlisted or Public so it can be read without OAuth."
+            )
+        return resource
+
     def _fetch_uploads(
         self, resource: dict[str, object], *, channel_id: str
     ) -> tuple[str, list[ChannelFeedVideo]]:
@@ -113,6 +180,7 @@ class YouTubeDataClient:
             },
         )
         videos: list[ChannelFeedVideo] = []
+        channel_title = str(snippet.get("title", "")).strip() or channel_id
         for item in response.get("items", []):
             if not isinstance(item, dict):
                 continue
@@ -137,16 +205,17 @@ class YouTubeDataClient:
                     title=title,
                     video_url=f"https://www.youtube.com/watch?v={video_id}",
                     published_at=published_at,
+                    owner_channel_id=channel_id,
+                    owner_channel_title=channel_title,
                 )
             )
-        title = str(snippet.get("title", "")).strip() or channel_id
         LOGGER.info(
             "youtube_api_channel_fetch_succeeded channel_id=%s video_count=%s title=%r",
             channel_id,
             len(videos),
-            title,
+            channel_title,
         )
-        return title, videos
+        return channel_title, videos
 
     def _request_json(self, resource: str, params: dict[str, str]) -> dict[str, object]:
         request_url = f"{YOUTUBE_DATA_API_BASE_URL}/{resource}?{urlencode({**params, 'key': self.api_key})}"
@@ -164,6 +233,41 @@ class YouTubeDataClient:
         return payload
 
 
+def _playlist_item_to_feed_video(item: object) -> ChannelFeedVideo | None:
+    if not isinstance(item, dict):
+        return None
+    snippet = item.get("snippet")
+    content_details = item.get("contentDetails")
+    if not isinstance(snippet, dict):
+        return None
+    if not isinstance(content_details, dict):
+        content_details = {}
+    resource_id = snippet.get("resourceId")
+    video_id = ""
+    if isinstance(resource_id, dict):
+        video_id = str(resource_id.get("videoId", "")).strip()
+    if not video_id:
+        video_id = str(content_details.get("videoId", "")).strip()
+    if not video_id:
+        return None
+    title = str(snippet.get("title", "")).strip()
+    if title in {"Deleted video", "Private video"}:
+        LOGGER.info("youtube_api_playlist_item_skipped video_id=%s title=%r", video_id, title)
+        return None
+    owner_channel_id = str(snippet.get("videoOwnerChannelId", "")).strip() or None
+    owner_channel_title = str(snippet.get("videoOwnerChannelTitle", "")).strip() or None
+    return ChannelFeedVideo(
+        video_id=video_id,
+        title=title or video_id,
+        video_url=f"https://www.youtube.com/watch?v={video_id}",
+        published_at=_parse_video_datetime(
+            str(content_details.get("videoPublishedAt") or snippet.get("publishedAt") or "")
+        ),
+        owner_channel_id=owner_channel_id,
+        owner_channel_title=owner_channel_title,
+    )
+
+
 def fetch_channel_feeds(
     channel_ids: list[str],
 ) -> dict[str, tuple[str, list[ChannelFeedVideo]]]:
@@ -174,12 +278,24 @@ def fetch_channel_feed(channel_id: str) -> tuple[str, list[ChannelFeedVideo]]:
     return YouTubeDataClient.from_environment().fetch_channel_feed(channel_id)
 
 
-def resolve_youtube_channel(reference: str) -> ResolvedYouTubeChannel:
+def fetch_playlist_feed(
+    playlist_id: str,
+    *,
+    max_items: int = DEFAULT_PLAYLIST_MAX_ITEMS,
+) -> tuple[str, list[ChannelFeedVideo]]:
+    return YouTubeDataClient.from_environment().fetch_playlist_feed(playlist_id, max_items=max_items)
+
+
+def resolve_youtube_watch_target(reference: str) -> ResolvedWatchTarget:
     raw = reference.strip()
-    LOGGER.info("youtube_channel_resolve_started raw_reference=%r", reference)
+    LOGGER.info("youtube_watch_target_resolve_started raw_reference=%r", reference)
     if not raw:
-        LOGGER.info("youtube_channel_resolve_failed reason=missing_reference raw_reference=%r", reference)
-        raise YouTubeChannelError("Missing YouTube channel reference")
+        LOGGER.info("youtube_watch_target_resolve_failed reason=missing_reference raw_reference=%r", reference)
+        raise YouTubeChannelError("Missing YouTube channel or playlist reference")
+
+    playlist_id = _playlist_id_from_reference(raw)
+    if playlist_id is not None:
+        return _resolve_playlist_id(playlist_id, reference=reference)
 
     if _looks_like_channel_id(raw):
         return _resolve_channel_id(raw, reference=reference, via="direct_channel_id")
@@ -190,23 +306,95 @@ def resolve_youtube_channel(reference: str) -> ResolvedYouTubeChannel:
     if path.startswith("/channel/"):
         channel_id = path.split("/", 2)[2].strip()
         if not _looks_like_channel_id(channel_id):
-            LOGGER.info("youtube_channel_resolve_failed reason=unsupported_channel_path raw_reference=%r parsed_path=%r", reference, path)
+            LOGGER.info(
+                "youtube_watch_target_resolve_failed reason=unsupported_channel_path raw_reference=%r parsed_path=%r",
+                reference,
+                path,
+            )
             raise YouTubeChannelError("Unsupported YouTube channel reference")
         return _resolve_channel_id(channel_id, reference=reference, via="canonical_channel_url")
 
     page_html = _fetch_text(url)
     match = CHANNEL_ID_PATTERN.search(page_html) or EXTERNAL_ID_PATTERN.search(page_html) or OG_URL_PATTERN.search(page_html)
     if match is None:
-        LOGGER.info("youtube_channel_resolve_failed reason=no_channel_id_in_page raw_reference=%r normalized_url=%s", reference, url)
+        LOGGER.info(
+            "youtube_watch_target_resolve_failed reason=no_channel_id_in_page raw_reference=%r normalized_url=%s",
+            reference,
+            url,
+        )
         raise YouTubeChannelError("Unable to resolve YouTube channel ID")
     channel_id = match.group(1)
     title = _extract_page_title(page_html) or channel_id
-    LOGGER.info("youtube_channel_resolve_succeeded raw_reference=%r channel_id=%s via=page_parse title=%r", reference, channel_id, title)
-    return ResolvedYouTubeChannel(
-        channel_id=channel_id,
+    LOGGER.info(
+        "youtube_watch_target_resolve_succeeded raw_reference=%r source_type=%s source_id=%s via=page_parse title=%r",
+        reference,
+        SOURCE_CHANNEL,
+        channel_id,
+        title,
+    )
+    return ResolvedWatchTarget(
+        source_type=SOURCE_CHANNEL,
+        source_id=channel_id,
         title=title,
         canonical_url=f"https://www.youtube.com/channel/{channel_id}",
     )
+
+
+def _resolve_playlist_id(playlist_id: str, *, reference: str) -> ResolvedWatchTarget:
+    unsupported = UNSUPPORTED_PLAYLIST_IDS.get(playlist_id)
+    if unsupported is not None:
+        LOGGER.info(
+            "youtube_watch_target_resolve_failed reason=unsupported_playlist raw_reference=%r playlist_id=%s",
+            reference,
+            playlist_id,
+        )
+        raise YouTubeChannelError(
+            f"{unsupported} is not readable through the YouTube Data API. "
+            "Use a normal playlist instead."
+        )
+    try:
+        title, _ = fetch_playlist_feed(playlist_id, max_items=0)
+    except YouTubeChannelError:
+        LOGGER.info(
+            "youtube_watch_target_resolve_failed reason=playlist_unreadable raw_reference=%r playlist_id=%s",
+            reference,
+            playlist_id,
+        )
+        raise
+    LOGGER.info(
+        "youtube_watch_target_resolve_succeeded raw_reference=%r source_type=%s source_id=%s via=data_api title=%r",
+        reference,
+        SOURCE_PLAYLIST,
+        playlist_id,
+        title,
+    )
+    return ResolvedWatchTarget(
+        source_type=SOURCE_PLAYLIST,
+        source_id=playlist_id,
+        title=title,
+        canonical_url=f"https://www.youtube.com/playlist?list={playlist_id}",
+    )
+
+
+def _playlist_id_from_reference(reference: str) -> str | None:
+    if _looks_like_playlist_id(reference):
+        return reference
+    if not (reference.startswith("http://") or reference.startswith("https://")):
+        return None
+    parsed = urlparse(reference)
+    host = parsed.netloc.lower().removeprefix("www.")
+    if host not in {"youtube.com", "m.youtube.com", "music.youtube.com"}:
+        return None
+    candidates = parse_qs(parsed.query).get("list", [])
+    for candidate in candidates:
+        value = candidate.strip()
+        if value:
+            return value
+    return None
+
+
+def _looks_like_playlist_id(value: str) -> bool:
+    return bool(re.fullmatch(r"(PL|UU|OL|FL)[\w-]{10,}", value))
 
 
 def _normalize_channel_reference(reference: str) -> str:
@@ -217,7 +405,7 @@ def _normalize_channel_reference(reference: str) -> str:
     raise YouTubeChannelError("Unsupported YouTube channel reference")
 
 
-def _resolve_channel_id(channel_id: str, *, reference: str, via: str) -> ResolvedYouTubeChannel:
+def _resolve_channel_id(channel_id: str, *, reference: str, via: str) -> ResolvedWatchTarget:
     canonical_url = f"https://www.youtube.com/channel/{channel_id}"
     try:
         title, _ = fetch_channel_feed(channel_id)
@@ -227,14 +415,16 @@ def _resolve_channel_id(channel_id: str, *, reference: str, via: str) -> Resolve
         title = _extract_page_title(page_html) or channel_id
         resolution_via = f"{via}_page_fallback"
     LOGGER.info(
-        "youtube_channel_resolve_succeeded raw_reference=%r channel_id=%s via=%s title=%r",
+        "youtube_watch_target_resolve_succeeded raw_reference=%r source_type=%s source_id=%s via=%s title=%r",
         reference,
+        SOURCE_CHANNEL,
         channel_id,
         resolution_via,
         title,
     )
-    return ResolvedYouTubeChannel(
-        channel_id=channel_id,
+    return ResolvedWatchTarget(
+        source_type=SOURCE_CHANNEL,
+        source_id=channel_id,
         title=title,
         canonical_url=canonical_url,
     )

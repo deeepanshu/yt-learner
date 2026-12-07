@@ -21,6 +21,7 @@ class StubProcessor:
         requested_by: str,
         extra_prompt: str | None = None,
         youtube_channel_id: str | None = None,
+        channel_title: str | None = None,
     ) -> ProcessedVideo:
         self.last_channel_id = youtube_channel_id
         return self.result
@@ -56,9 +57,10 @@ def test_worker_publishes_notes_to_outline(database_url) -> None:
     repository = WatchRepository(database_url)
     queue = JobQueue(database_url)
     subscription = repository.add_or_update_subscription(
-        youtube_channel_id="UC12345678901234567890",
-        youtube_channel_ref="https://www.youtube.com/channel/UC12345678901234567890",
-        youtube_channel_title="AI Channel",
+        source_type="channel",
+        youtube_source_id="UC12345678901234567890",
+        youtube_source_ref="https://www.youtube.com/channel/UC12345678901234567890",
+        youtube_source_title="AI Channel",
     )
     job = queue.enqueue_summarize_video(
         video_url="https://www.youtube.com/watch?v=abc123xyz",
@@ -102,7 +104,7 @@ def test_worker_publishes_notes_to_outline(database_url) -> None:
 
     assert completed is not None
     assert completed.status == "done"
-    assert processor.last_channel_id == subscription.youtube_channel_id
+    assert processor.last_channel_id == subscription.youtube_source_id
     assert completed.learning_record_id == 77
     discovered = repository.list_discovered_videos(subscription_id=subscription.id)
     assert discovered[0].learning_record_id == 77

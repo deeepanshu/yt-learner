@@ -45,3 +45,6 @@ Legacy `summarize_video` jobs and `video_url`/`video_id` payloads still execute.
   scheduler override (real uploading channel) takes precedence over identity metadata.
 - Legacy job payload keys remain readable, which leaves some compatibility surface in the
   queue.
+- Migration 006 rewrites pre-existing `record_type='transcript'` rows to `content` so old
+  videos are not re-fetched. Where both rows exist for one source, the transcript row is
+  deleted first because `learning_records` is unique per `(source_id, record_type)`.

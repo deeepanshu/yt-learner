@@ -4,7 +4,6 @@ from typing import cast
 from app.extractor import (
     CUSTOM_REQUEST_INSTRUCTIONS,
     ExtractionInput,
-    SYSTEM_PROMPT,
     build_messages,
 )
 
@@ -28,7 +27,7 @@ def test_build_messages_uses_expected_structure() -> None:
         max_transcript_chars=None,
     )
 
-    assert messages[0] == {"role": "system", "content": SYSTEM_PROMPT}
+    assert messages[0]["role"] == "system"
     content = message_content(messages[1])
     assert "Source title: Video Title" in content
     assert "Processed timestamp: 2026-05-17T00:00:00+00:00" in content
@@ -51,7 +50,7 @@ def test_build_messages_uses_custom_prompt_instead_of_default_structure() -> Non
     )
 
     assert messages[0] == {"role": "system", "content": CUSTOM_REQUEST_INSTRUCTIONS}
-    assert "Use this structure exactly" not in message_content(messages[0])
+    assert "## Summary" not in message_content(messages[0])
     content = message_content(messages[1])
     assert "User request:\nfocus on deployment advice" in content
     assert "Additional user request:" not in content

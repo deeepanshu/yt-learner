@@ -24,25 +24,6 @@ def _prompt_hash(extra_prompt: str | None) -> str | None:
 class ExtractorProtocol(Protocol):
     async def render_markdown(self, payload: ExtractionInput) -> str: ...
 
-    async def answer_question(
-        self,
-        *,
-        title: str,
-        url: str,
-        source_text: str,
-        question: str,
-    ) -> str: ...
-
-
-@dataclass(frozen=True)
-class AnsweredSourceQuestion:
-    learning_record_id: int | None
-    source_type: str
-    source_key: str
-    title: str
-    url: str
-    markdown: str
-
 
 @dataclass(frozen=True)
 class ProcessedSource:
@@ -71,54 +52,6 @@ class SourceProcessor:
         self.extractor = extractor
         self.resolve_identity = resolve_identity
         self.fetch_body = fetch_body
-
-    async def answer_source_question(
-        self,
-        *,
-        source_type: str,
-        source_key: str,
-        question: str,
-        requested_by: str,
-    ) -> AnsweredSourceQuestion:
-        existing = self.store.find_existing_learning_record(
-            source_type=source_type,
-            source_key=source_key,
-            record_type="notes",
-        )
-        url = f"https://www.youtube.com/watch?v={source_key}"
-        if existing is not None:
-            title = existing.title
-            url = existing.source_ref
-        else:
-            title = f"source-{source_key}"
-
-        source_text = self.store.find_content_text(source_type=source_type, source_key=source_key)
-        if source_text is None:
-            identity = self.resolve_identity(url)
-            source_text = self.fetch_body(identity)
-            self.store.save_content(
-                title=title,
-                source_type=identity.source_type,
-                source_key=identity.source_key,
-                source_ref=identity.source_ref,
-                body=source_text,
-                requested_by=requested_by,
-            )
-
-        markdown = await self.extractor.answer_question(
-            title=title,
-            url=url,
-            source_text=source_text,
-            question=question,
-        )
-        return AnsweredSourceQuestion(
-            learning_record_id=existing.id if existing is not None else None,
-            source_type=source_type,
-            source_key=source_key,
-            title=title,
-            url=url,
-            markdown=markdown,
-        )
 
     async def process_source(
         self,

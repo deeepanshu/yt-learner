@@ -16,7 +16,6 @@ STATUS_CANCELLED = "cancelled"
 
 TASK_LEARN_SOURCE = "learn_source"
 LEGACY_TASK_SUMMARIZE_VIDEO = "summarize_video"
-TASK_ANSWER_VIDEO_QUESTION = "answer_video_question"
 
 
 def utc_now() -> datetime:

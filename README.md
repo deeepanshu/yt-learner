@@ -21,7 +21,7 @@ make test
 
 ## Docker Deployment
 
-Docker Compose is the default deployment path.
+Managed by Komodo.
 
 The deployed runtime keeps the current process split:
 
@@ -53,22 +53,6 @@ Useful operational commands:
 - `make docker-down`
 - `make docker-restart`
 - `make docker-ps`
-
-### Host cutover from SQLite (historical, pre-Proxmox)
-
-On an existing homelab Postgres volume, init scripts will not run again. Create the database once:
-
-```sh
-POSTGRES_SUPERUSER_PASSWORD=… ./scripts/create-app-db.sh yt_learner
-```
-
-Save the printed `DATABASE_URL` into `~/projects/yt-learner/.env`, then import the old SQLite file if you still have it:
-
-```sh
-uv run python scripts/import-sqlite.py ./data/yt_learner.sqlite3
-```
-
-Deploys now go through Komodo (`DeployStack yt-learner`); the legacy `RPI_DEPLOY_SECRET` Raspberry Pi manager is no longer used.
 
 ## Runtime Model
 
@@ -113,7 +97,7 @@ Optional values:
 - `YT_LEARNER_SCHEDULER_HOUR`
 - `YT_LEARNER_SCHEDULER_MINUTE`
 
-Compose pins OTEL to `http://otel.lab:4318` (Pi-hole record → observability CT). Do not use `localhost` from inside the app containers.
+Compose pins OTEL to `http://otel.lab:4318`. Do not use `localhost` from inside the app containers.
 
 ## MCP Server
 
@@ -135,7 +119,7 @@ ChatGPT connects directly to the public read-only MCP endpoint:
 https://ytlearner.deepanshujain.me/yt/api/mcp
 ```
 
-No OAuth, Supabase account, or Family OS identity is involved. The `mcp` Compose service remains loopback-bound on the host; Cloudflare Tunnel is the only public ingress.
+No OAuth, Supabase account, or Family OS identity is involved. The `mcp` Compose service remains loopback-bound; Cloudflare Tunnel is the only public ingress.
 
 Set these values in the production `.env`:
 
@@ -158,14 +142,14 @@ The zone is on the Cloudflare Free plan, which restricts rate-limit rules to a p
 
 ### YouTube egress
 
-YouTube can block the host's public egress IP. Configure a [Webshare Rotating Residential](https://www.webshare.io/) proxy to route only transcript requests through a rotating residential pool:
+YouTube can block the outbound egress IP. Configure a [Webshare Rotating Residential](https://www.webshare.io/) proxy to route only transcript requests through a rotating residential pool:
 
 ```text
 YT_LEARNER_WEBSHARE_PROXY_USERNAME=<Webshare Proxy Username>
 YT_LEARNER_WEBSHARE_PROXY_PASSWORD=<Webshare Proxy Password>
 ```
 
-Buy Webshare's **Rotating Residential** product, not Proxy Server or Static Residential. Leave both values blank to use direct host egress. The app rejects partial credentials at request time rather than silently using direct egress.
+Buy Webshare's **Rotating Residential** product, not Proxy Server or Static Residential. Leave both values blank to use direct egress. The app rejects partial credentials at request time rather than silently using direct egress.
 
 In ChatGPT developer mode, add the URL above as a custom MCP endpoint and select **No authentication**.
 

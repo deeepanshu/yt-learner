@@ -38,7 +38,7 @@ This supersedes ADR 0002's default of filesystem artifacts. Source vs learning-r
 ### Negative
 
 - Local tests and development need Postgres.
-- Existing Pi SQLite must be imported before cutover.
+- Existing SQLite data had to be imported before cutover.
 - `pg_dump` grows with note bodies.
 
 ## Rejected Alternatives

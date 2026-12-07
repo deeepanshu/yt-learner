@@ -38,7 +38,7 @@ The extraction pipeline will remain Discord-agnostic. Discord-specific concerns 
 
 - Lower setup complexity than WhatsApp.
 - No business phone number or template message workflow.
-- A Raspberry Pi can host the bot as a long-running process.
+- A small always-on host can run the bot as a long-running process.
 - The shared pipeline can later support other adapters or a background watcher without redesign.
 - Manual URL processing can be validated before taking on watcher and scheduling complexity.
 

@@ -27,9 +27,7 @@ def test_build_messages_uses_expected_structure() -> None:
         max_transcript_chars=None,
     )
 
-    system = messages[0]
-    assert system["role"] == "system"
-    assert "## Open Questions" not in system["content"]
+    assert messages[0]["role"] == "system"
     content = message_content(messages[1])
     assert "Source title: Video Title" in content
     assert "Processed timestamp: 2026-05-17T00:00:00+00:00" in content

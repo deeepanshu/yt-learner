@@ -27,7 +27,7 @@ The deployed runtime keeps the current process split:
 
 - `web`: Tailscale/LAN UI for adding and removing YouTube channel watches. Do not put this on Cloudflare Tunnel.
 - `worker`: claims queued jobs from Postgres, runs the extraction pipeline, and publishes notes to Outline
-- `scheduler`: waits until `8:00 AM` in `Asia/Bangkok`, runs one watched-channel poll, enqueues new jobs, and waits for the next day
+- `scheduler`: polls watched channels and playlists every `YT_LEARNER_SCHEDULER_INTERVAL_MINUTES` (default `60`), enqueues new jobs, and repeats
 - `migrate`: one-shot schema apply behind the `migrate` profile. Komodo runs it from the stack's `pre_deploy` hook before `docker compose up`, and a failure aborts the deploy. `make docker-up` runs it the same way.
 
 Services join the external `homelab` and `observability` networks. Postgres is `homelab-postgres`. Notes live in Postgres, not on a bind mount.
@@ -60,9 +60,9 @@ The app has two long-lived app processes and one scheduled process:
 
 - `yt-learner-web`: watch-management UI
 - `yt-learner-worker`: claims queued jobs from Postgres, runs the extraction pipeline, and publishes the note to Outline
-- `yt-learner-scheduler`: runs channel discovery on a daily wall-clock schedule and enqueues new work
+- `yt-learner-scheduler`: polls watched targets on an interval and enqueues new work
 
-In normal deployment all three containers should be running. If only the watch UI is running, watches can change but jobs will never complete. If only the worker is running, existing queued jobs will still process, but you will not be able to add or remove watches. If the scheduler is not running, watched channels will stop enqueueing new uploads.
+In normal deployment all three containers should be running. If only the watch UI is running, watches can change but jobs will never complete. If only the worker is running, existing queued jobs will still process, but you will not be able to add or remove watches. If the scheduler is not running, watched targets stop enqueueing new videos.
 
 The watch UI is served at `/ui` on port `3004`. Public hostname is `https://ytlearner.deepanshujain.me/ui` via Cloudflare Tunnel; put Cloudflare Access on `/ui*` before using it from the internet.
 
@@ -93,9 +93,10 @@ Optional values:
 - `OTEL_EXPORTER_OTLP_ENDPOINT`
 - `OTEL_EXPORTER_OTLP_PROTOCOL`
 - `OTEL_RESOURCE_ATTRIBUTES`
-- `YT_LEARNER_SCHEDULER_TIMEZONE`
-- `YT_LEARNER_SCHEDULER_HOUR`
-- `YT_LEARNER_SCHEDULER_MINUTE`
+- `YT_LEARNER_SCHEDULER_INTERVAL_MINUTES` (default `60`)
+- `YT_LEARNER_SCHEDULER_TIMEZONE` (wall-clock mode only)
+- `YT_LEARNER_SCHEDULER_HOUR` (wall-clock mode only)
+- `YT_LEARNER_SCHEDULER_MINUTE` (wall-clock mode only)
 
 Compose pins OTEL to `http://otel.lab:4318`. Do not use `localhost` from inside the app containers.
 
@@ -172,7 +173,7 @@ Behavior:
 - notes are filed under the uploading channel, using the playlist item's owner channel
 - existing Outline documents are reused by an embedded video-id marker
 
-The scheduler container runs discovery once per day at `8:00 AM` Bangkok time. It only enqueues jobs; `yt-learner-worker` still needs to be running to process them.
+The scheduler container polls on an interval, `YT_LEARNER_SCHEDULER_INTERVAL_MINUTES` (default `60`, range 1–1440). A wall-clock mode remains available: drop the interval variable and the loop falls back to `YT_LEARNER_SCHEDULER_HOUR` / `MINUTE` in `YT_LEARNER_SCHEDULER_TIMEZONE`. It only enqueues jobs; `yt-learner-worker` still needs to be running to process them.
 
 Supported watch inputs:
 

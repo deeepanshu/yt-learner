@@ -34,4 +34,5 @@ Treat playlists as a second watch source type, using only the public YouTube Dat
 
 - The schema rename is not backwards compatible with a running old image; deploys must stop the containers before applying migration 005. `scripts/005_watch_sources_down.sql` restores the previous schema.
 - Playlist polling is one API call per page per playlist instead of one batched call per channel.
+- The default loop is now interval-based (60 minutes), so a new playlist or channel item is picked up within an hour instead of waiting for the next daily pass.
 - Backfill is capped, so a playlist longer than the cap leaves older items unlearned unless the cap is raised.

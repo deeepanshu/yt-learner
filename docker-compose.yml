@@ -48,9 +48,7 @@ services:
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel.lab:4318
       OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
       OTEL_RESOURCE_ATTRIBUTES: deployment.environment=prod
-      YT_LEARNER_SCHEDULER_TIMEZONE: Asia/Bangkok
-      YT_LEARNER_SCHEDULER_HOUR: "8"
-      YT_LEARNER_SCHEDULER_MINUTE: "0"
+      YT_LEARNER_SCHEDULER_INTERVAL_MINUTES: "${YT_LEARNER_SCHEDULER_INTERVAL_MINUTES:-60}"
 
   mcp:
     <<: *app-service

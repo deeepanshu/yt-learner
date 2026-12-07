@@ -54,7 +54,7 @@ Useful operational commands:
 - `make docker-restart`
 - `make docker-ps`
 
-### Pi cutover from SQLite
+### Host cutover from SQLite (historical, pre-Proxmox)
 
 On an existing homelab Postgres volume, init scripts will not run again. Create the database once:
 
@@ -68,7 +68,7 @@ Save the printed `DATABASE_URL` into `~/projects/yt-learner/.env`, then import t
 uv run python scripts/import-sqlite.py ./data/yt_learner.sqlite3
 ```
 
-Also set `RPI_DEPLOY_SECRET` on `deeepanshu/yt-learner` to match the Pi manager.
+Deploys now go through Komodo (`DeployStack yt-learner`); the legacy `RPI_DEPLOY_SECRET` Raspberry Pi manager is no longer used.
 
 ## Runtime Model
 
@@ -135,7 +135,7 @@ ChatGPT connects directly to the public read-only MCP endpoint:
 https://ytlearner.deepanshujain.me/yt/api/mcp
 ```
 
-No OAuth, Supabase account, or Family OS identity is involved. The `mcp` Compose service remains loopback-bound on the Pi; Cloudflare Tunnel is the only public ingress.
+No OAuth, Supabase account, or Family OS identity is involved. The `mcp` Compose service remains loopback-bound on the host; Cloudflare Tunnel is the only public ingress.
 
 Set these values in the production `.env`:
 
@@ -158,14 +158,14 @@ The zone is on the Cloudflare Free plan, which restricts rate-limit rules to a p
 
 ### YouTube egress
 
-YouTube can block the Pi's public IP. Configure a [Webshare Rotating Residential](https://www.webshare.io/) proxy to route only transcript requests through a rotating residential pool:
+YouTube can block the host's public egress IP. Configure a [Webshare Rotating Residential](https://www.webshare.io/) proxy to route only transcript requests through a rotating residential pool:
 
 ```text
 YT_LEARNER_WEBSHARE_PROXY_USERNAME=<Webshare Proxy Username>
 YT_LEARNER_WEBSHARE_PROXY_PASSWORD=<Webshare Proxy Password>
 ```
 
-Buy Webshare's **Rotating Residential** product, not Proxy Server or Static Residential. Leave both values blank to use direct Pi egress. The app rejects partial credentials at request time rather than silently using direct egress.
+Buy Webshare's **Rotating Residential** product, not Proxy Server or Static Residential. Leave both values blank to use direct host egress. The app rejects partial credentials at request time rather than silently using direct egress.
 
 In ChatGPT developer mode, add the URL above as a custom MCP endpoint and select **No authentication**.
 

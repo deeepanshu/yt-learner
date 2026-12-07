@@ -113,6 +113,7 @@ class YouTubeDataClient:
 
         videos: list[ChannelFeedVideo] = []
         page_token: str | None = None
+        truncated = False
         while len(videos) < max_items:
             params = {
                 "part": "snippet,contentDetails",
@@ -131,10 +132,20 @@ class YouTubeDataClient:
             page_token = str(response.get("nextPageToken", "") or "").strip() or None
             if page_token is None:
                 break
+            if len(videos) >= max_items:
+                truncated = True
+        if truncated:
+            LOGGER.warning(
+                "youtube_api_playlist_truncated playlist_id=%s max_items=%s title=%r",
+                playlist_id,
+                max_items,
+                title,
+            )
         LOGGER.info(
-            "youtube_api_playlist_fetch_succeeded playlist_id=%s video_count=%s title=%r",
+            "youtube_api_playlist_fetch_succeeded playlist_id=%s video_count=%s truncated=%s title=%r",
             playlist_id,
             len(videos),
+            truncated,
             title,
         )
         return title, videos

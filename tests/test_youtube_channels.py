@@ -316,3 +316,47 @@ def test_resolve_watch_target_rejects_watch_later() -> None:
         assert "Watch Later" in str(exc)
     else:
         raise AssertionError("expected Watch Later to be rejected")
+
+
+def test_playlist_feed_logs_truncation_when_capped(monkeypatch, caplog) -> None:
+    client = YouTubeDataClient("test-key")
+
+    def fake_request_json(resource, params):
+        if resource == "playlists":
+            return {"items": [{"id": "PLxxxxxxxxxxxxxx", "snippet": {"title": "AI"}}]}
+        return {
+            "items": [
+                {"snippet": {"title": f"Video {n}", "resourceId": {"videoId": f"video-{n}"}}}
+                for n in range(5)
+            ],
+            "nextPageToken": "more",
+        }
+
+    monkeypatch.setattr(client, "_request_json", fake_request_json)
+
+    with caplog.at_level("WARNING", logger="app.youtube_channels"):
+        _, videos = client.fetch_playlist_feed("PLxxxxxxxxxxxxxx", max_items=5)
+
+    assert len(videos) == 5
+    assert any("youtube_api_playlist_truncated" in record.message for record in caplog.records)
+
+
+def test_playlist_feed_does_not_warn_when_complete(monkeypatch, caplog) -> None:
+    client = YouTubeDataClient("test-key")
+
+    def fake_request_json(resource, params):
+        if resource == "playlists":
+            return {"items": [{"id": "PLxxxxxxxxxxxxxx", "snippet": {"title": "AI"}}]}
+        return {
+            "items": [
+                {"snippet": {"title": "Only", "resourceId": {"videoId": "video-1"}}}
+            ]
+        }
+
+    monkeypatch.setattr(client, "_request_json", fake_request_json)
+
+    with caplog.at_level("WARNING", logger="app.youtube_channels"):
+        _, videos = client.fetch_playlist_feed("PLxxxxxxxxxxxxxx", max_items=5)
+
+    assert len(videos) == 1
+    assert not any("youtube_api_playlist_truncated" in record.message for record in caplog.records)

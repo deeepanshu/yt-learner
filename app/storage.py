@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from app.db import as_datetime, connect
 
 
-def slugify(value: str, *, fallback: str = "video") -> str:
+def slugify(value: str, *, fallback: str = "source") -> str:
     cleaned = re.sub(r"[^a-zA-Z0-9]+", "-", value.lower()).strip("-")
     return cleaned or fallback
 
@@ -103,20 +103,21 @@ class OutputStore:
         self,
         *,
         title: str,
-        video_id: str,
+        source_key: str,
         processed_at: datetime | None = None,
         filename_suffix: str | None = None,
     ) -> str:
         timestamp = (processed_at or datetime.now(timezone.utc)).strftime("%Y-%m-%d")
         suffix = f"__{slugify(filename_suffix)}" if filename_suffix else ""
-        return f"{timestamp}__{slugify(title)}__{video_id}{suffix}.md"
+        return f"{timestamp}__{slugify(title)}__{source_key}{suffix}.md"
 
     def save_markdown(
         self,
         *,
         title: str,
-        video_id: str,
-        source_url: str,
+        source_type: str,
+        source_key: str,
+        source_ref: str,
         markdown: str,
         requested_by: str,
         processed_at: datetime | None = None,
@@ -124,8 +125,8 @@ class OutputStore:
         filename_suffix: str | None = None,
     ) -> StoredDocument:
         existing = self.find_existing_learning_record(
-            source_type="youtube_url",
-            source_key=video_id,
+            source_type=source_type,
+            source_key=source_key,
             record_type=record_type,
         )
         if existing is not None:
@@ -140,14 +141,14 @@ class OutputStore:
         processed_timestamp = processed_at or datetime.now(timezone.utc)
         filename = self.build_output_filename(
             title=title,
-            video_id=video_id,
+            source_key=source_key,
             processed_at=processed_timestamp,
             filename_suffix=filename_suffix,
         )
         learning_record_id = self._upsert_learning_record(
-            source_type="youtube_url",
-            source_key=video_id,
-            source_ref=source_url,
+            source_type=source_type,
+            source_key=source_key,
+            source_ref=source_ref,
             record_type=record_type,
             title=title,
             filename=filename,
@@ -163,22 +164,23 @@ class OutputStore:
             reused_existing=False,
         )
 
-    def save_transcript(
+    def save_content(
         self,
         *,
         title: str,
-        video_id: str,
-        source_url: str,
-        transcript_text: str,
+        source_type: str,
+        source_key: str,
+        source_ref: str,
+        body: str,
         requested_by: str,
         processed_at: datetime | None = None,
     ) -> StoredDocument:
         processed_timestamp = processed_at or datetime.now(timezone.utc)
-        filename = f"{processed_timestamp.strftime('%Y-%m-%d')}__{slugify(title)}__{video_id}.transcript.txt"
+        filename = f"{processed_timestamp.strftime('%Y-%m-%d')}__{slugify(title)}__{source_key}.content.txt"
         existing = self.find_existing_learning_record(
-            source_type="youtube_url",
-            source_key=video_id,
-            record_type="transcript",
+            source_type=source_type,
+            source_key=source_key,
+            record_type="content",
         )
         if existing is not None:
             return StoredDocument(
@@ -189,44 +191,45 @@ class OutputStore:
                 reused_existing=True,
             )
         learning_record_id = self._upsert_learning_record(
-            source_type="youtube_url",
-            source_key=video_id,
-            source_ref=source_url,
-            record_type="transcript",
+            source_type=source_type,
+            source_key=source_key,
+            source_ref=source_ref,
+            record_type="content",
             title=title,
             filename=filename,
-            markdown=transcript_text,
+            markdown=body,
             requested_by=requested_by,
             processed_at=processed_timestamp,
         )
         return StoredDocument(
             learning_record_id=learning_record_id,
             filename=filename,
-            markdown=transcript_text,
+            markdown=body,
             title=title,
             reused_existing=False,
         )
 
-    def find_transcript_text(self, video_id: str) -> str | None:
+    def find_content_text(self, *, source_type: str, source_key: str) -> str | None:
         record = self.find_existing_learning_record(
-            source_type="youtube_url",
-            source_key=video_id,
-            record_type="transcript",
+            source_type=source_type,
+            source_key=source_key,
+            record_type="content",
         )
         if record is None:
             return None
         return record.markdown
 
-    def save_transcript_debug(
+    def save_content_debug(
         self,
         *,
         title: str,
-        video_id: str,
-        transcript_text: str,
+        source_type: str,
+        source_key: str,
+        body: str,
         processed_at: datetime | None = None,
     ) -> DebugArtifact:
         timestamp = processed_at or datetime.now(timezone.utc)
-        filename = f"{timestamp.strftime('%Y-%m-%d')}__{slugify(title)}__{video_id}.transcript.txt"
+        filename = f"{timestamp.strftime('%Y-%m-%d')}__{slugify(title)}__{source_key}.content.txt"
         with connect(self.database_url) as conn:
             row = conn.execute(
                 """
@@ -241,7 +244,7 @@ class OutputStore:
                 VALUES (%s, %s, %s, %s, %s, %s)
                 RETURNING *
                 """,
-                ("youtube_url", video_id, "transcript", filename, transcript_text, timestamp),
+                (source_type, source_key, "content", filename, body, timestamp),
             ).fetchone()
         if row is None:
             raise RuntimeError("Unable to save debug artifact")
@@ -252,7 +255,7 @@ class OutputStore:
         *,
         source_type: str,
         source_key: str,
-        artifact_type: str = "transcript",
+        artifact_type: str = "content",
     ) -> DebugArtifact | None:
         with connect(self.database_url) as conn:
             row = conn.execute(

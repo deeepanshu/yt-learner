@@ -5,10 +5,14 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from app.extractor import ExtractionError, ExtractionInput
-from app.metadata import VideoMetadataError, fetch_video_metadata
+from app.sources import (
+    SOURCE_YOUTUBE_VIDEO,
+    BodyFetcher,
+    IdentityResolver,
+    fetch_youtube_body,
+    resolve_youtube_source,
+)
 from app.storage import OutputStore
-from app.transcript import fetch_transcript
-from app.youtube_urls import parse_youtube_url
 
 
 def _prompt_hash(extra_prompt: str | None) -> str | None:
@@ -25,171 +29,180 @@ class ExtractorProtocol(Protocol):
         *,
         title: str,
         url: str,
-        transcript_text: str,
+        source_text: str,
         question: str,
     ) -> str: ...
 
 
 @dataclass(frozen=True)
-class AnsweredVideoQuestion:
+class AnsweredSourceQuestion:
     learning_record_id: int | None
-    video_id: str
+    source_type: str
+    source_key: str
     title: str
     url: str
     markdown: str
 
 
 @dataclass(frozen=True)
-class ProcessedVideo:
+class ProcessedSource:
     learning_record_id: int
-    video_id: str
+    source_type: str
+    source_key: str
     title: str
     url: str
     filename: str
     markdown: str
     reused_existing: bool
-    channel_title: str | None = None
-    youtube_channel_id: str | None = None
+    group_key: str | None = None
+    group_title: str | None = None
 
-class VideoProcessor:
+
+class SourceProcessor:
     def __init__(
         self,
         *,
         store: OutputStore,
         extractor: ExtractorProtocol,
-        metadata_fetcher=fetch_video_metadata,
+        resolve_identity: IdentityResolver = resolve_youtube_source,
+        fetch_body: BodyFetcher = fetch_youtube_body,
     ) -> None:
         self.store = store
         self.extractor = extractor
-        self.metadata_fetcher = metadata_fetcher
+        self.resolve_identity = resolve_identity
+        self.fetch_body = fetch_body
 
-    async def answer_video_question(self, *, video_id: str, question: str, requested_by: str) -> AnsweredVideoQuestion:
+    async def answer_source_question(
+        self,
+        *,
+        source_type: str,
+        source_key: str,
+        question: str,
+        requested_by: str,
+    ) -> AnsweredSourceQuestion:
         existing = self.store.find_existing_learning_record(
-            source_type="youtube_url",
-            source_key=video_id,
+            source_type=source_type,
+            source_key=source_key,
             record_type="notes",
         )
-        url = f"https://www.youtube.com/watch?v={video_id}"
+        url = f"https://www.youtube.com/watch?v={source_key}"
         if existing is not None:
             title = existing.title
             url = existing.source_ref
         else:
-            try:
-                metadata = self.metadata_fetcher(url)
-                title = metadata.title
-            except VideoMetadataError:
-                title = f"youtube-video-{video_id}"
+            title = f"source-{source_key}"
 
-        transcript_text = self.store.find_transcript_text(video_id)
-        if transcript_text is None:
-            transcript = fetch_transcript(video_id)
-            transcript_text = transcript.text
-            self.store.save_transcript(
+        source_text = self.store.find_content_text(source_type=source_type, source_key=source_key)
+        if source_text is None:
+            identity = self.resolve_identity(url)
+            source_text = self.fetch_body(identity)
+            self.store.save_content(
                 title=title,
-                video_id=video_id,
-                source_url=url,
-                transcript_text=transcript_text,
+                source_type=identity.source_type,
+                source_key=identity.source_key,
+                source_ref=identity.source_ref,
+                body=source_text,
                 requested_by=requested_by,
             )
 
         markdown = await self.extractor.answer_question(
             title=title,
             url=url,
-            transcript_text=transcript_text,
+            source_text=source_text,
             question=question,
         )
-        return AnsweredVideoQuestion(
+        return AnsweredSourceQuestion(
             learning_record_id=existing.id if existing is not None else None,
-            video_id=video_id,
+            source_type=source_type,
+            source_key=source_key,
             title=title,
             url=url,
             markdown=markdown,
         )
 
-    async def process_video(
+    async def process_source(
         self,
-        video_url: str,
+        source_url: str,
         requested_by: str,
         extra_prompt: str | None = None,
-        youtube_channel_id: str | None = None,
-        channel_title: str | None = None,
-    ) -> ProcessedVideo:
-        parsed = parse_youtube_url(video_url)
+        group_key: str | None = None,
+        group_title: str | None = None,
+        source_type: str = SOURCE_YOUTUBE_VIDEO,
+    ) -> ProcessedSource:
         prompt_hash = _prompt_hash(extra_prompt)
         record_type = "notes" if prompt_hash is None else f"notes:prompt:{prompt_hash}"
         filename_suffix = None if prompt_hash is None else f"prompt-{prompt_hash}"
+
+        identity = self.resolve_identity(source_url)
+        source_type = identity.source_type
+        source_key = identity.source_key
+        effective_group_key = identity.group_key or group_key
+        effective_group_title = identity.group_title or group_title
+
         existing = self.store.find_existing_learning_record(
-            source_type="youtube_url",
-            source_key=parsed.video_id,
+            source_type=source_type,
+            source_key=source_key,
             record_type=record_type,
         )
-        fallback_channel_title = channel_title
-        channel_title = None
-        fetched_title: str | None = None
-        try:
-            metadata = self.metadata_fetcher(parsed.canonical_url)
-            fetched_title = metadata.title
-            channel_title = metadata.author_name
-        except VideoMetadataError:
-            pass
-        if channel_title is None:
-            channel_title = fallback_channel_title
-
         if existing is not None:
-            return ProcessedVideo(
+            return ProcessedSource(
                 learning_record_id=existing.id,
-                video_id=parsed.video_id,
+                source_type=source_type,
+                source_key=source_key,
                 title=existing.title,
-                url=parsed.canonical_url,
+                url=identity.source_ref,
                 filename=existing.filename,
                 markdown=existing.markdown,
                 reused_existing=True,
-                channel_title=channel_title,
-                youtube_channel_id=youtube_channel_id,
+                group_key=effective_group_key,
+                group_title=effective_group_title,
             )
-        title = fetched_title or f"youtube-video-{parsed.video_id}"
 
-        transcript = fetch_transcript(parsed.video_id)
-        self.store.save_transcript(
-            title=title,
-            video_id=parsed.video_id,
-            source_url=parsed.canonical_url,
-            transcript_text=transcript.text,
+        body = self.fetch_body(identity)
+        self.store.save_content(
+            title=identity.title,
+            source_type=source_type,
+            source_key=source_key,
+            source_ref=identity.source_ref,
+            body=body,
             requested_by=requested_by,
         )
         try:
             markdown = await self.extractor.render_markdown(
                 ExtractionInput(
-                    title=title,
-                    url=parsed.canonical_url,
-                    transcript=transcript,
+                    title=identity.title,
+                    url=identity.source_ref,
+                    text=body,
                     extra_prompt=extra_prompt,
                 )
             )
         except ExtractionError:
-            self.store.save_transcript_debug(
-                title=title,
-                video_id=parsed.video_id,
-                transcript_text=transcript.text,
+            self.store.save_content_debug(
+                title=identity.title,
+                source_type=source_type,
+                source_key=source_key,
+                body=body,
             )
             raise
         stored = self.store.save_markdown(
-            title=title,
-            video_id=parsed.video_id,
-            source_url=parsed.canonical_url,
+            title=identity.title,
+            source_type=source_type,
+            source_key=source_key,
+            source_ref=identity.source_ref,
             markdown=markdown,
             requested_by=requested_by,
             record_type=record_type,
             filename_suffix=filename_suffix,
         )
-        return ProcessedVideo(
+        return ProcessedSource(
             learning_record_id=stored.learning_record_id,
-            video_id=parsed.video_id,
-            title=title,
-            url=parsed.canonical_url,
+            source_type=source_type,
+            source_key=source_key,
+            title=identity.title,
+            url=identity.source_ref,
             filename=stored.filename,
             markdown=stored.markdown,
             reused_existing=stored.reused_existing,
-            channel_title=channel_title,
-            youtube_channel_id=youtube_channel_id,
+            group_key=effective_group_key,
+            group_title=effective_group_title,
         )

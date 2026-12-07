@@ -13,16 +13,18 @@ def test_save_and_reuse_existing(database_url) -> None:
 
     first = store.save_markdown(
         title="Demo Video",
-        video_id="abc123",
-        source_url="https://www.youtube.com/watch?v=abc123",
+        source_type="youtube_url",
+        source_key="abc123",
+        source_ref="https://www.youtube.com/watch?v=abc123",
         markdown="# Demo",
         requested_by="user-1",
         processed_at=processed_at,
     )
     second = store.save_markdown(
         title="Demo Video",
-        video_id="abc123",
-        source_url="https://www.youtube.com/watch?v=abc123",
+        source_type="youtube_url",
+        source_key="abc123",
+        source_ref="https://www.youtube.com/watch?v=abc123",
         markdown="# Demo again",
         requested_by="user-1",
         processed_at=processed_at,

@@ -14,7 +14,8 @@ STATUS_DONE = "done"
 STATUS_FAILED = "failed"
 STATUS_CANCELLED = "cancelled"
 
-TASK_SUMMARIZE_VIDEO = "summarize_video"
+TASK_LEARN_SOURCE = "learn_source"
+LEGACY_TASK_SUMMARIZE_VIDEO = "summarize_video"
 TASK_ANSWER_VIDEO_QUESTION = "answer_video_question"
 
 
@@ -40,19 +41,19 @@ class Job:
     error: str | None
 
     @property
-    def video_url(self) -> str:
-        return str(self.input_data.get("video_url", ""))
+    def source_url(self) -> str:
+        return str(self.input_data.get("source_url") or self.input_data.get("video_url", ""))
 
     @property
-    def video_id(self) -> str | None:
-        raw = self.input_data.get("video_id")
+    def source_key(self) -> str | None:
+        raw = self.input_data.get("source_key") or self.input_data.get("video_id")
         if raw is None:
             return None
         return str(raw)
 
     @property
-    def youtube_channel_id(self) -> str | None:
-        raw = self.input_data.get("youtube_channel_id")
+    def group_key(self) -> str | None:
+        raw = self.input_data.get("group_key") or self.input_data.get("youtube_channel_id")
         if raw is None:
             return None
         return str(raw)
@@ -70,26 +71,29 @@ class JobQueue:
     def __init__(self, database_url: str) -> None:
         self.database_url = database_url
 
-    def enqueue_summarize_video(
+    def enqueue_source(
         self,
         *,
-        video_url: str,
+        source_url: str,
         requested_by: str,
         source: str,
-        youtube_channel_id: str | None = None,
-        video_id: str | None = None,
+        source_id: str | None = None,
+        source_key: str | None = None,
+        group_key: str | None = None,
         extra_prompt: str | None = None,
         priority: int = 0,
     ) -> Job:
-        input_data: dict[str, Any] = {"video_url": video_url}
-        if video_id is not None:
-            input_data["video_id"] = video_id
-        if youtube_channel_id is not None:
-            input_data["youtube_channel_id"] = youtube_channel_id
+        input_data: dict[str, Any] = {"source_url": source_url}
+        if source_id is not None:
+            input_data["source_id"] = source_id
+        if source_key is not None:
+            input_data["source_key"] = source_key
+        if group_key is not None:
+            input_data["group_key"] = group_key
         if extra_prompt is not None:
             input_data["extra_prompt"] = extra_prompt
         return self._enqueue_job(
-            task_type=TASK_SUMMARIZE_VIDEO,
+            task_type=TASK_LEARN_SOURCE,
             requested_by=requested_by,
             source=source,
             input_data=input_data,
@@ -143,8 +147,7 @@ class JobQueue:
             raise LookupError(f"Job {job_id} does not exist")
         return self._row_to_job(row)
 
-    def pending_job_for_video(self, *, video_id: str) -> Job | None:
-        canonical_url = f"https://www.youtube.com/watch?v={video_id}"
+    def pending_job_for_source(self, *, source_key: str, source_url: str | None = None) -> Job | None:
         with connect(self.database_url) as conn:
             row = conn.execute(
                 """
@@ -153,11 +156,13 @@ class JobQueue:
                   AND (
                     input_json->>'video_id' = %s
                     OR input_json->>'video_url' = %s
+                    OR input_json->>'source_key' = %s
+                    OR input_json->>'source_url' = %s
                   )
                 ORDER BY id ASC
                 LIMIT 1
                 """,
-                (STATUS_QUEUED, STATUS_RUNNING, video_id, canonical_url),
+                (STATUS_QUEUED, STATUS_RUNNING, source_key, source_url, source_key, source_url),
             ).fetchone()
         if row is None:
             return None

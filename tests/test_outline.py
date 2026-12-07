@@ -5,7 +5,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 from app.outline import OutlineClient, OutlineError
-from app.pipeline import ProcessedVideo
+from app.pipeline import ProcessedSource
 
 
 class FakeOutline:
@@ -109,16 +109,17 @@ def make_client(fake: FakeOutline, link_store: FakeLinkStore | None = None) -> O
         ui_url="https://outline.example",
     )
 
-def video(title: str = "Demo", markdown: str = "# Learned") -> ProcessedVideo:
-    return ProcessedVideo(
+def source(title: str = "Demo", markdown: str = "# Learned") -> ProcessedSource:
+    return ProcessedSource(
         learning_record_id=1,
-        video_id="abc123xyz89",
+        source_type="youtube_url",
+        source_key="abc123xyz89",
         title=title,
         url="https://www.youtube.com/watch?v=abc123xyz89",
         filename="demo.md",
         markdown=markdown,
         reused_existing=False,
-        channel_title="AI Engineer",
+        group_title="AI Engineer",
     )
 
 def test_find_document_ignores_full_text_search_false_positive() -> None:
@@ -144,10 +145,10 @@ def test_find_document_ignores_full_text_search_false_positive() -> None:
     assert client._find_document("<!-- yt-learner-channel:AI Engineer -->", "collection") == "right"
 
 
-def test_publish_video_notes_creates_channel_and_video() -> None:
+def test_publish_source_notes_creates_group_and_document() -> None:
     with FakeOutline() as fake:
-        published = make_client(fake).publish_video_notes(
-            video(
+        published = make_client(fake).publish_source_notes(
+            source(
                 markdown=(
                     "# Demo\n\n"
                     "Source: https://www.youtube.com/watch?v=abc123xyz89\n"
@@ -172,11 +173,11 @@ def test_publish_video_notes_creates_channel_and_video() -> None:
     assert fake.forwarded_proto_values == ["https", "https", "https", "https", "https"]
 
 
-def test_publish_video_notes_updates_existing_document() -> None:
+def test_publish_source_notes_updates_existing_document() -> None:
     with FakeOutline() as fake:
         client = make_client(fake)
-        first = client.publish_video_notes(video())
-        second = client.publish_video_notes(video(title="New title", markdown="# New"))
+        first = client.publish_source_notes(source())
+        second = client.publish_source_notes(source(title="New title", markdown="# New"))
 
     assert first.note_id == second.note_id == "document-2"
     assert fake.documents["document-2"]["title"] == "New title"
@@ -186,8 +187,8 @@ def test_publish_video_notes_updates_existing_document() -> None:
 def test_publish_uses_persisted_link_without_search() -> None:
     links = FakeLinkStore()
     with FakeOutline() as fake:
-        first = make_client(fake, links).publish_video_notes(video())
-        second = make_client(fake, links).publish_video_notes(video(title="Updated"))
+        first = make_client(fake, links).publish_source_notes(source())
+        second = make_client(fake, links).publish_source_notes(source(title="Updated"))
 
     assert first.note_id == second.note_id == "document-2"
     assert len(fake.documents) == 2
@@ -201,8 +202,39 @@ def test_outline_error_is_raised_for_api_error() -> None:
         link_store=FakeLinkStore(),
     )
     try:
-        client.publish_video_notes(video())
+        client.publish_source_notes(source())
     except OutlineError as exc:
         assert "failed" in str(exc)
     else:
         raise AssertionError("expected OutlineError")
+
+
+def test_article_source_groups_under_its_site_and_keeps_its_own_link_type() -> None:
+    links = FakeLinkStore()
+    with FakeOutline() as fake:
+        result = source(title="A Post", markdown="# A Post\n\n## Body")
+        result = type(result)(
+            learning_record_id=result.learning_record_id,
+            source_type="article",
+            source_key=result.source_key,
+            title=result.title,
+            url="https://example.com/post-1",
+            filename="post.md",
+            markdown=result.markdown,
+            reused_existing=False,
+            group_key="example.com",
+            group_title="Example Blog",
+        )
+
+        published = make_client(fake, links).publish_source_notes(result)
+
+    assert published.note_id == "document-2"
+    assert fake.documents["document-1"]["title"] == "Example Blog"
+    assert fake.documents["document-2"]["parentDocumentId"] == "document-1"
+    assert "https://example.com/post-1" in fake.documents["document-2"]["text"]
+    assert links.get(
+        provider="outline", source_type="article", source_key="abc123xyz89"
+    ) is not None
+    assert links.get(
+        provider="outline", source_type="youtube_video", source_key="abc123xyz89"
+    ) is None

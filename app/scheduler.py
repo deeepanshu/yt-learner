@@ -200,7 +200,10 @@ class ChannelScheduler:
             )
             return False
 
-        pending = self.queue.pending_job_for_video(video_id=video.video_id)
+        pending = self.queue.pending_job_for_source(
+            source_key=video.video_id,
+            source_url=video.video_url,
+        )
         if pending is not None:
             LOGGER.info(
                 "scheduler_video_skipped_pending_job subscription_id=%s video_id=%s job_id=%s",
@@ -218,10 +221,10 @@ class ChannelScheduler:
         owner_channel_id = video.owner_channel_id
         if owner_channel_id is None and subscription.source_type == SOURCE_CHANNEL:
             owner_channel_id = subscription.youtube_source_id
-        job = self.queue.enqueue_summarize_video(
-            video_url=video.video_url,
-            video_id=video.video_id,
-            youtube_channel_id=owner_channel_id,
+        job = self.queue.enqueue_source(
+            source_url=video.video_url,
+            source_key=video.video_id,
+            group_key=owner_channel_id,
             requested_by=SCHEDULER_REQUESTED_BY,
             source=SCHEDULER_SOURCE,
         )

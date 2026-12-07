@@ -12,7 +12,8 @@ from app.external_links import (
     YOUTUBE_VIDEO_SOURCE,
     ExternalDocumentLinkStore,
 )
-from app.pipeline import ProcessedVideo
+from app.pipeline import ProcessedSource
+from app.sources import SOURCE_YOUTUBE_VIDEO
 
 MAX_DOCUMENT_TITLE_CHARS = 100
 VIDEO_MARKER_PREFIX = "<!-- yt-learner-video:"
@@ -30,7 +31,7 @@ class PublishedNote:
 
 
 class NotePublisher(Protocol):
-    def publish_video_notes(self, result: ProcessedVideo) -> PublishedNote: ...
+    def publish_source_notes(self, result: ProcessedSource) -> PublishedNote: ...
 
 
 class DocumentLinkStore(Protocol):
@@ -42,16 +43,30 @@ class DocumentLinkStore(Protocol):
 
 
 def format_document_title(title: str) -> str:
-    cleaned = " ".join(title.split()) or "YouTube video"
+    cleaned = " ".join(title.split()) or "Untitled source"
     if len(cleaned) <= MAX_DOCUMENT_TITLE_CHARS:
         return cleaned
     return cleaned[: MAX_DOCUMENT_TITLE_CHARS - 3].rstrip() + "..."
 
 
-def _video_text(result: ProcessedVideo) -> str:
+def _link_source_type(source_type: str) -> str:
+    """Keep the persisted Outline link namespace stable for YouTube rows."""
+    if source_type == SOURCE_YOUTUBE_VIDEO:
+        return YOUTUBE_VIDEO_SOURCE
+    return source_type
+
+
+def _group_link_source_type(group_key: str | None) -> str:
+    if group_key is not None and group_key.startswith("UC"):
+        return YOUTUBE_CHANNEL_SOURCE
+    return "source_group"
+
+
+def _source_text(result: ProcessedSource) -> str:
     markdown = _remove_duplicate_title_heading(result.markdown, result.title)
     markdown = _remove_generated_metadata(markdown, result.url)
-    return f"[Watch on YouTube]({result.url})\n\n{markdown}"
+    label = "Watch on YouTube" if result.source_type == SOURCE_YOUTUBE_VIDEO else "Open source"
+    return f"[{label}]({result.url})\n\n{markdown}"
 
 
 def _remove_generated_metadata(markdown: str, source_url: str) -> str:
@@ -75,10 +90,6 @@ def _remove_duplicate_title_heading(markdown: str, title: str) -> str:
     return markdown.rstrip()
 
 
-def _channel_text(channel_title: str) -> str:
-    return ""
-
-
 class OutlineClient:
     def __init__(
         self,
@@ -99,14 +110,15 @@ class OutlineClient:
         self.timeout_seconds = timeout_seconds
         self._resolved_collection_id: str | None = None
 
-    def publish_video_notes(self, result: ProcessedVideo) -> PublishedNote:
+    def publish_source_notes(self, result: ProcessedSource) -> PublishedNote:
         collection_id = self._get_collection_id()
         title = format_document_title(result.title)
-        text = _video_text(result)
+        text = _source_text(result)
+        link_source_type = _link_source_type(result.source_type)
         link = self.link_store.get(
             provider=OUTLINE_PROVIDER,
-            source_type=YOUTUBE_VIDEO_SOURCE,
-            source_key=result.video_id,
+            source_type=link_source_type,
+            source_key=result.source_key,
         )
         existing_id = link.remote_id if link is not None else None
         if existing_id is not None:
@@ -117,8 +129,8 @@ class OutlineClient:
                     raise
                 self.link_store.delete(
                     provider=OUTLINE_PROVIDER,
-                    source_type=YOUTUBE_VIDEO_SOURCE,
-                    source_key=result.video_id,
+                    source_type=link_source_type,
+                    source_key=result.source_key,
                 )
                 existing_id = None
 
@@ -127,9 +139,9 @@ class OutlineClient:
             if recovered_id is not None:
                 document = self._update_document(recovered_id, title=title, text=text)
             else:
-                parent_id = self._ensure_channel_document(
-                    result.youtube_channel_id,
-                    result.channel_title,
+                parent_id = self._ensure_group_document(
+                    result.group_key,
+                    result.group_title,
                     collection_id,
                 )
                 document = self._create_document(
@@ -140,8 +152,8 @@ class OutlineClient:
                 )
             self.link_store.save(
                 provider=OUTLINE_PROVIDER,
-                source_type=YOUTUBE_VIDEO_SOURCE,
-                source_key=result.video_id,
+                source_type=link_source_type,
+                source_key=result.source_key,
                 remote_id=str(document["id"]),
             )
         return self._published(document)
@@ -236,24 +248,25 @@ class OutlineClient:
                 return str(document["id"])
         return None
 
-    def _ensure_channel_document(
+    def _ensure_group_document(
         self,
-        channel_id: str | None,
-        channel_title: str | None,
+        group_key: str | None,
+        group_title: str | None,
         collection_id: str,
     ) -> str | None:
-        name = " ".join((channel_title or "").split())
+        name = " ".join((group_title or "").split())
         if not name:
             return None
-        source_key = channel_id or f"title:{name}"
+        source_key = group_key or f"title:{name}"
+        link_source_type = _group_link_source_type(group_key)
         link = self.link_store.get(
             provider=OUTLINE_PROVIDER,
-            source_type=YOUTUBE_CHANNEL_SOURCE,
+            source_type=link_source_type,
             source_key=source_key,
         )
         if link is not None:
             return link.remote_id
-        existing = self._find_document_by_title(name, collection_id) if channel_id is None else None
+        existing = self._find_document_by_title(name, collection_id) if group_key is None else None
         if existing is None:
             document = self._create_document(
                 collection_id=collection_id,
@@ -264,7 +277,7 @@ class OutlineClient:
             document = {"id": existing}
         self.link_store.save(
             provider=OUTLINE_PROVIDER,
-            source_type=YOUTUBE_CHANNEL_SOURCE,
+            source_type=link_source_type,
             source_key=source_key,
             remote_id=str(document["id"]),
         )

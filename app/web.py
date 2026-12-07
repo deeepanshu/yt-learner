@@ -90,9 +90,9 @@ class WatchWeb:
             parsed = parse_youtube_url_or_id(raw)
         except InvalidYouTubeUrl:
             return self._redirect(error="I could not parse that YouTube URL.")
-        job = self.job_queue.enqueue_summarize_video(
-            video_url=parsed.canonical_url,
-            video_id=parsed.video_id,
+        job = self.job_queue.enqueue_source(
+            source_url=parsed.canonical_url,
+            source_key=parsed.video_id,
             requested_by="ui",
             source="ui_learn",
         )

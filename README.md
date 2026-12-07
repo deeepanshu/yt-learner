@@ -242,6 +242,7 @@ The dashboard `grafana/dashboards/yt-learner.json` is copied into Grafana on dep
 - Postgres-backed watch, source, and note persistence
 - MCP transcript service: local stdio plus Cloudflare Access-protected Streamable HTTP for ChatGPT
 - Notes stored as `learning_records.markdown` and published to Outline via its API
+- Source pipeline is source-agnostic: `app/sources.py` resolves a URL to a `SourceIdentity` (type, key, title, group) and fetches its body, so YouTube and non-YouTube sources share one path
 
 ## Notes
 

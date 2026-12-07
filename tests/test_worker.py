@@ -6,32 +6,32 @@ from app.channel_watches import WatchRepository
 from app.config import Settings
 from app.job_queue import JobQueue
 from app.outline import OutlineError, PublishedNote
-from app.pipeline import ProcessedVideo
+from app.pipeline import ProcessedSource
 from app.worker import WorkerService
 
 
 @dataclass
 class StubProcessor:
-    result: ProcessedVideo
-    last_channel_id: str | None = None
+    result: ProcessedSource
+    last_group_key: str | None = None
 
-    async def process_video(
+    async def process_source(
         self,
-        video_url: str,
+        source_url: str,
         requested_by: str,
         extra_prompt: str | None = None,
-        youtube_channel_id: str | None = None,
-        channel_title: str | None = None,
-    ) -> ProcessedVideo:
-        self.last_channel_id = youtube_channel_id
+        group_key: str | None = None,
+        group_title: str | None = None,
+    ) -> ProcessedSource:
+        self.last_group_key = group_key
         return self.result
 
 class FakePublisher:
     def __init__(self, *, fail: bool = False) -> None:
         self.fail = fail
-        self.videos: list[ProcessedVideo] = []
+        self.videos: list[ProcessedSource] = []
 
-    def publish_video_notes(self, result: ProcessedVideo) -> PublishedNote:
+    def publish_source_notes(self, result: ProcessedSource) -> PublishedNote:
         if self.fail:
             raise OutlineError("api down")
         self.videos.append(result)
@@ -62,15 +62,16 @@ def test_worker_publishes_notes_to_outline(database_url) -> None:
         youtube_source_ref="https://www.youtube.com/channel/UC12345678901234567890",
         youtube_source_title="AI Channel",
     )
-    job = queue.enqueue_summarize_video(
-        video_url="https://www.youtube.com/watch?v=abc123xyz",
+    job = queue.enqueue_source(
+        source_url="https://www.youtube.com/watch?v=abc123xyz",
+        source_key="abc123xyz",
         requested_by="youtube-channel-scheduler",
         source="youtube_channel_scheduler",
     )
     repository.record_discovered_video(
         subscription_id=subscription.id,
         video_id="abc123xyz",
-        video_url=job.video_url,
+        video_url=job.source_url,
         title="Demo",
         published_at=None,
     )
@@ -81,11 +82,12 @@ def test_worker_publishes_notes_to_outline(database_url) -> None:
     )
 
     processor = StubProcessor(
-        result=ProcessedVideo(
+        result=ProcessedSource(
             learning_record_id=77,
-            video_id="abc123xyz",
+            source_type="youtube_url",
+            source_key="abc123xyz",
             title="Demo",
-            url=job.video_url,
+            url=job.source_url,
             filename="result.md",
             markdown="# Learned",
             reused_existing=False,
@@ -104,7 +106,7 @@ def test_worker_publishes_notes_to_outline(database_url) -> None:
 
     assert completed is not None
     assert completed.status == "done"
-    assert processor.last_channel_id == subscription.youtube_source_id
+    assert processor.last_group_key == subscription.youtube_source_id
     assert completed.learning_record_id == 77
     discovered = repository.list_discovered_videos(subscription_id=subscription.id)
     assert discovered[0].learning_record_id == 77
@@ -113,17 +115,19 @@ def test_worker_publishes_notes_to_outline(database_url) -> None:
 
 def test_worker_fails_job_when_outline_publish_fails(database_url) -> None:
     queue = JobQueue(database_url)
-    job = queue.enqueue_summarize_video(
-        video_url="https://www.youtube.com/watch?v=abc123xyz",
+    job = queue.enqueue_source(
+        source_url="https://www.youtube.com/watch?v=abc123xyz",
+        source_key="abc123xyz",
         requested_by="youtube-channel-scheduler",
         source="youtube_channel_scheduler",
     )
     processor = StubProcessor(
-        result=ProcessedVideo(
+        result=ProcessedSource(
             learning_record_id=77,
-            video_id="abc123xyz",
+            source_type="youtube_url",
+            source_key="abc123xyz",
             title="Demo",
-            url=job.video_url,
+            url=job.source_url,
             filename="result.md",
             markdown="# Learned",
             reused_existing=False,

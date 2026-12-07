@@ -102,9 +102,9 @@ def test_new_video_after_bootstrap_is_queued_once(database_url) -> None:
     assert result.videos_seen == 1
     assert result.jobs_enqueued == 1
     assert claimed is not None
-    assert claimed.video_url == "https://www.youtube.com/watch?v=new-3"
+    assert claimed.source_url == "https://www.youtube.com/watch?v=new-3"
     assert claimed.source == "youtube_channel_scheduler"
-    assert claimed.youtube_channel_id == subscription.youtube_source_id
+    assert claimed.group_key == subscription.youtube_source_id
     discovered = repository.list_discovered_videos(subscription_id=subscription.id)
     assert sorted(video.video_id for video in discovered) == ["new-1", "new-2", "new-3"]
     assert discovered[-1].queued_job_id == claimed.id
@@ -122,8 +122,9 @@ def test_existing_learning_record_is_not_requeued(database_url) -> None:
     )
     store.save_markdown(
         title="Already Learned",
-        video_id="known-video",
-        source_url="https://www.youtube.com/watch?v=known-video",
+        source_type="youtube_url",
+        source_key="known-video",
+        source_ref="https://www.youtube.com/watch?v=known-video",
         markdown="# Already Learned",
         requested_by="user-1",
     )
@@ -154,7 +155,7 @@ def test_existing_learning_record_is_not_requeued(database_url) -> None:
     assert result.videos_seen == 1
     assert result.jobs_enqueued == 1
     assert jobs[0] is not None
-    assert jobs[0].video_url == "https://www.youtube.com/watch?v=fresh-video"
+    assert jobs[0].source_url == "https://www.youtube.com/watch?v=fresh-video"
     assert jobs[1] is None
 
 
@@ -213,11 +214,11 @@ def test_playlist_backfill_enqueues_existing_items(database_url) -> None:
     assert first is not None and second is not None
     # playlistItems returns playlist position order (newest addition first when
     # "add to top" is on), so backfill enqueues oldest first.
-    assert [first.video_url, second.video_url] == [
+    assert [first.source_url, second.source_url] == [
         "https://www.youtube.com/watch?v=item-2",
         "https://www.youtube.com/watch?v=item-1",
     ]
-    assert first.youtube_channel_id == "UCowner0000000000000000"
+    assert first.group_key == "UCowner0000000000000000"
     assert queue.claim_next_job() is None
 
 
@@ -271,7 +272,7 @@ def test_playlist_later_poll_enqueues_only_new_item(database_url) -> None:
     assert result.jobs_enqueued == 1
     claimed = queue.claim_next_job()
     assert claimed is not None
-    assert claimed.video_url == "https://www.youtube.com/watch?v=item-2"
+    assert claimed.source_url == "https://www.youtube.com/watch?v=item-2"
     assert claimed.source == "youtube_channel_scheduler"
     discovered = repository.list_discovered_videos(subscription_id=subscription.id)
     assert sorted(video.video_id for video in discovered) == ["item-1", "item-2"]
@@ -310,7 +311,7 @@ def test_video_in_channel_and_playlist_is_enqueued_once(database_url) -> None:
     assert second_result.jobs_enqueued == 0
     claimed = queue.claim_next_job()
     assert claimed is not None
-    assert claimed.video_url == "https://www.youtube.com/watch?v=shared-video"
+    assert claimed.source_url == "https://www.youtube.com/watch?v=shared-video"
     assert queue.claim_next_job() is None
     videos = repository.list_discovered_videos(subscription_id=playlist.id)
     assert videos[0].queued_job_id == claimed.id

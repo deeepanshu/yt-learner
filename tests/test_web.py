@@ -81,7 +81,7 @@ def test_learn_ui_queues_summarize_job(database_url) -> None:
     job = JobQueue(database_url).claim_next_job()
     assert job is not None
     assert job.source == "ui_learn"
-    assert job.video_url == "https://www.youtube.com/watch?v=abc123xyz89"
+    assert job.source_url == "https://www.youtube.com/watch?v=abc123xyz89"
 
 
 def test_learn_ui_rejects_invalid_url(database_url) -> None:

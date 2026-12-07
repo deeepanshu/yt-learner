@@ -9,8 +9,8 @@ from typing import Protocol
 from app.channel_watches import WatchRepository
 from app.config import Settings, load_settings
 from app.extractor import ExtractionError, LearningExtractor
-from app.job_queue import TASK_SUMMARIZE_VIDEO, Job, JobQueue
-from app.pipeline import ProcessedVideo, VideoProcessor
+from app.job_queue import LEGACY_TASK_SUMMARIZE_VIDEO, TASK_LEARN_SOURCE, Job, JobQueue
+from app.pipeline import ProcessedSource, SourceProcessor
 from app.storage import OutputStore
 from app.telemetry import NoopTelemetry, configure_logging, configure_telemetry
 from app.transcript import TranscriptFetchError, TranscriptUnavailableError, UnsupportedVideoError
@@ -20,14 +20,14 @@ LOGGER = logging.getLogger(__name__)
 
 
 class ProcessorProtocol(Protocol):
-    async def process_video(
+    async def process_source(
         self,
-        video_url: str,
+        source_url: str,
         requested_by: str,
         extra_prompt: str | None = None,
-        youtube_channel_id: str | None = None,
-        channel_title: str | None = None,
-    ) -> ProcessedVideo: ...
+        group_key: str | None = None,
+        group_title: str | None = None,
+    ) -> ProcessedSource: ...
 
 class WorkerService:
     def __init__(
@@ -52,19 +52,19 @@ class WorkerService:
         if job is None:
             return None
         LOGGER.info(
-            "worker_job_claimed job_id=%s source=%s requested_by=%s video_url=%s attempt=%s",
+            "worker_job_claimed job_id=%s source=%s requested_by=%s source_url=%s attempt=%s",
             job.id,
             job.source,
             job.requested_by,
-            job.video_url,
+            job.source_url,
             job.attempts,
         )
 
         started = time.perf_counter()
         try:
-            if job.task_type != TASK_SUMMARIZE_VIDEO:
+            if job.task_type not in {TASK_LEARN_SOURCE, LEGACY_TASK_SUMMARIZE_VIDEO}:
                 raise RuntimeError(f"Unsupported job task type: {job.task_type}")
-            return await self._run_summarize_job(job, started)
+            return await self._run_source_job(job, started)
         except Exception as exc:
             failed_job = self.queue.mark_failed(job.id, error=self._error_text(exc))
             self.telemetry.record_job_processed(
@@ -84,23 +84,23 @@ class WorkerService:
             )
             return failed_job
 
-    async def _run_summarize_job(self, job: Job, started: float) -> Job:
-        youtube_channel_id = job.youtube_channel_id
-        owner_channel_title: str | None = None
+    async def _run_source_job(self, job: Job, started: float) -> Job:
+        group_key = job.group_key
+        group_title: str | None = None
         if self.watch_repository is not None:
-            stored_channel_id, owner_channel_title = self.watch_repository.get_owner_for_job(
+            stored_channel_id, group_title = self.watch_repository.get_owner_for_job(
                 queued_job_id=job.id
             )
-            if youtube_channel_id is None:
-                youtube_channel_id = stored_channel_id
-        result = await self.processor.process_video(
-            job.video_url,
+            if group_key is None:
+                group_key = stored_channel_id
+        result = await self.processor.process_source(
+            job.source_url,
             requested_by=job.requested_by,
             extra_prompt=job.extra_prompt,
-            youtube_channel_id=youtube_channel_id,
-            channel_title=owner_channel_title,
+            group_key=group_key,
+            group_title=group_title,
         )
-        published = self.note_publisher.publish_video_notes(result)
+        published = self.note_publisher.publish_source_notes(result)
         done_job = self.queue.mark_done(
             job.id,
             learning_record_id=result.learning_record_id,
@@ -158,7 +158,7 @@ class WorkerService:
         LOGGER.exception("Unhandled processing failure for job %s", job.id)
 
 
-def build_processor(settings: Settings) -> VideoProcessor:
+def build_processor(settings: Settings) -> SourceProcessor:
     store = OutputStore(settings.database_url)
     extractor = LearningExtractor(
         api_key=settings.ollama_api_key,
@@ -166,7 +166,7 @@ def build_processor(settings: Settings) -> VideoProcessor:
         base_url=settings.ollama_base_url,
         max_transcript_chars=settings.max_transcript_chars,
     )
-    return VideoProcessor(store=store, extractor=extractor)
+    return SourceProcessor(store=store, extractor=extractor)
 
 
 def parse_args() -> argparse.Namespace:

@@ -40,14 +40,12 @@ docker-build:
 	docker compose build web
 
 docker-up:
-	docker compose --profile migrate run --rm migrate
 	docker compose up -d --build
 
 docker-down:
 	docker compose down
 
 docker-restart:
-	docker compose --profile migrate run --rm migrate
 	docker compose up -d --build --force-recreate
 
 docker-logs:

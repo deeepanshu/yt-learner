@@ -7,7 +7,7 @@ Turns watched YouTube channel uploads into structured markdown learning notes in
 1. Install `uv`.
 2. Create the project environment with `uv sync`.
 3. Copy `.env.example` to `.env` and fill in the required values.
-4. Run migrations with `uv run yt-learner-migrate`.
+4. Run migrations with `uv run yt-learner-migrate` (Docker deployments apply them automatically via the `migrate` service).
 5. Run the watch UI with `uv run yt-learner-web`.
 6. Run the worker with `uv run yt-learner-worker`.
 7. Run the scheduler manually with `uv run yt-learner-scheduler` when you want a one-off poll during development.
@@ -28,7 +28,7 @@ The deployed runtime keeps the current process split:
 - `web`: Tailscale/LAN UI for adding and removing YouTube channel watches. Do not put this on Cloudflare Tunnel.
 - `worker`: claims queued jobs from Postgres, runs the extraction pipeline, and publishes notes to Outline
 - `scheduler`: waits until `8:00 AM` in `Asia/Bangkok`, runs one watched-channel poll, enqueues new jobs, and waits for the next day
-- `migrate`: one-shot schema apply (`docker compose --profile migrate run --rm migrate`)
+- `migrate`: one-shot schema apply that `web`, `worker`, and `scheduler` wait on (`service_completed_successfully`), so a deploy cannot start app containers ahead of its schema
 
 Services join the external `homelab` and `observability` networks. Postgres is `homelab-postgres`. Notes live in Postgres, not on a bind mount.
 
@@ -231,7 +231,7 @@ The dashboard `grafana/dashboards/yt-learner.json` is copied into Grafana on dep
 - Validate config locally with `make check`.
 - Run the local transcript MCP server with `make run-mcp`.
 - Run watch UI and worker locally with `make run-all`.
-- Apply migrations with `uv run yt-learner-migrate`.
+- Apply migrations with `uv run yt-learner-migrate`; `docker compose up` runs the same migration container first.
 - Build the Docker image with `make docker-build`.
 - Start the Docker deployment with `make docker-up`.
 

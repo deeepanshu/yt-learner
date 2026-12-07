@@ -17,7 +17,6 @@ services:
     <<: *app-service
     build:
       context: .
-    profiles: ["migrate"]
     command: yt-learner-migrate
     restart: "no"
 
@@ -26,6 +25,9 @@ services:
     build:
       context: .
     command: yt-learner-web
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
     environment:
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel.lab:4318
       OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
@@ -38,10 +40,16 @@ services:
   worker:
     <<: *app-service
     command: yt-learner-worker
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
 
   scheduler:
     <<: *app-service
     command: yt-learner-scheduler-loop
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
     environment:
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel.lab:4318
       OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf

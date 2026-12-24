@@ -1,6 +1,6 @@
 # yt-learner
 
-Turns watched YouTube channel uploads into structured markdown learning notes in Outline.
+Turns watched YouTube channel uploads into structured markdown learning notes in Obsidian.
 
 ## Setup
 
@@ -26,7 +26,7 @@ Managed by Komodo.
 The deployed runtime keeps the current process split:
 
 - `web`: Tailscale/LAN UI for adding and removing YouTube channel watches. Do not put this on Cloudflare Tunnel.
-- `worker`: claims queued jobs from Postgres, runs the extraction pipeline, and publishes notes to Outline
+- `worker`: claims queued jobs from Postgres, runs the extraction pipeline, and publishes notes to Obsidian
 - `scheduler`: polls watched channels and playlists every `YT_LEARNER_SCHEDULER_INTERVAL_MINUTES` (default `60`), enqueues new jobs, and repeats
 - `migrate`: one-shot schema apply behind the `migrate` profile. Komodo runs it from the stack's `pre_deploy` hook before `docker compose up`, and a failure aborts the deploy. `make docker-up` runs it the same way.
 
@@ -59,7 +59,7 @@ Useful operational commands:
 The app has two long-lived app processes and one scheduled process:
 
 - `yt-learner-web`: watch-management UI
-- `yt-learner-worker`: claims queued jobs from Postgres, runs the extraction pipeline, and publishes the note to Outline
+- `yt-learner-worker`: claims queued jobs from Postgres, runs the extraction pipeline, and publishes the note to Obsidian
 - `yt-learner-scheduler`: polls watched targets on an interval and enqueues new work
 
 In normal deployment all three containers should be running. If only the watch UI is running, watches can change but jobs will never complete. If only the worker is running, existing queued jobs will still process, but you will not be able to add or remove watches. If the scheduler is not running, watched targets stop enqueueing new videos.
@@ -73,17 +73,13 @@ Required values in `.env`:
 - `OLLAMA_API_KEY`
 - `OLLAMA_MODEL`
 - `DATABASE_URL`
-- `TRILIUM_ETAPI_URL`
-- `TRILIUM_ETAPI_TOKEN`
-- `TRILIUM_PARENT_NOTE_ID`
 - `YOUTUBE_DATA_API_KEY` (required for watched-channel scheduling)
-- `OUTLINE_URL`
-- `OUTLINE_API_KEY`
-- `OUTLINE_COLLECTION_ID`
+- `OBSIDIAN_URL`
+- `OBSIDIAN_API_KEY`
 
 Optional values:
 
-- `OUTLINE_UI_URL`
+- `OBSIDIAN_ROOT_FOLDER` (default `Learning`)
 - `WATCH_UI_HOST`
 - `WATCH_UI_PORT`
 - `WATCH_UI_BIND_HOST`
@@ -164,14 +160,14 @@ Open `https://ytlearner.deepanshujain.me/ui` (Cloudflare Access) or `http://<hos
 
 Behavior:
 
-- Learn queues one video immediately; the worker calls Ollama and writes the note to Outline under `Youtube Learning / {channel name}`
+- Learn queues one video immediately; the worker calls Ollama and writes the note to Obsidian under `Learning/{channel name}/{video title}.md`
 - the first sync for a newly watched channel is bootstrap-only and does not backfill existing uploads
 - the first sync for a newly watched playlist is bootstrap-only unless **Learn existing playlist videos on first poll** was checked
 - later additions are discovered through the YouTube Data API and enqueued once, whether they arrive as a channel upload or a playlist item
 - discovered video ids are stored in Postgres, so restarts do not re-enqueue the same video
 - a video that appears in both a watched channel and a watched playlist is enqueued once
 - notes are filed under the uploading channel, using the playlist item's owner channel
-- existing Outline documents are reused by an embedded video-id marker
+- existing Obsidian notes are tracked by `external_document_links` (`provider='obsidian'`, `remote_id=<vault_path>`) and updated in place
 
 The scheduler container polls on an interval, `YT_LEARNER_SCHEDULER_INTERVAL_MINUTES` (default `60`, range 1–1440). A wall-clock mode remains available: drop the interval variable and the loop falls back to `YT_LEARNER_SCHEDULER_HOUR` / `MINUTE` in `YT_LEARNER_SCHEDULER_TIMEZONE`. It only enqueues jobs; `yt-learner-worker` still needs to be running to process them.
 
@@ -226,7 +222,7 @@ The dashboard `grafana/dashboards/yt-learner.json` is copied into Grafana on dep
 - Postgres-backed durable job queue in `app.job_queue`
 - Postgres-backed watch, source, and note persistence
 - MCP transcript service: local stdio plus Cloudflare Access-protected Streamable HTTP for ChatGPT
-- Notes stored as `learning_records.markdown` and published to Outline via its API
+- Notes stored as `learning_records.markdown` and published to Obsidian via its Local REST API
 - Source pipeline is source-agnostic: `app/sources.py` resolves a URL to a `SourceIdentity` (type, key, title, group) and fetches its body, so YouTube and non-YouTube sources share one path
 
 ## Notes
@@ -234,5 +230,4 @@ The dashboard `grafana/dashboards/yt-learner.json` is copied into Grafana on dep
 - Existing notes are reused by video ID.
 - If transcript fetch succeeds but Ollama extraction fails, the transcript is stored in `debug_artifacts`.
 - Channel and playlist watches use the public YouTube Data API and require `YOUTUBE_DATA_API_KEY`.
-- Create an ETAPI token in Trilium (Options → ETAPI) and a parent notebook, then set `TRILIUM_ETAPI_TOKEN` and `TRILIUM_PARENT_NOTE_ID`. Use the LAN URL `http://trilium.lab:8080/etapi`, not the public site.
-- Configure an Outline personal API key in `OUTLINE_API_KEY`, set `OUTLINE_COLLECTION_ID` to the target collection URL ID or UUID, and use the LAN URL `http://outline.lab:3000`. Keep the key in Komodo secrets, not Git.
+- Configure an Obsidian Local REST API key in `OBSIDIAN_API_KEY`, set `OBSIDIAN_URL` to the LAN URL `http://obsidian.lab:27123`, and optionally override `OBSIDIAN_ROOT_FOLDER` (default `Learning`). Keep the key in secrets storage, not Git.

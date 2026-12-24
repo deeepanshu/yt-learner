@@ -14,10 +14,9 @@ def dummy_settings(database_url: str) -> Settings:
         ollama_api_key="key",
         ollama_model="test-model",
         database_url=database_url,
-        outline_url="http://outline.example",
-        outline_api_key="token",
-        outline_collection_id="collection",
-        outline_ui_url="https://outline.example",
+        obsidian_url="http://obsidian.example:27123",
+        obsidian_api_key="token",
+        obsidian_root_folder="Learning",
     )
 
 

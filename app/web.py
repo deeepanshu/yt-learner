@@ -103,7 +103,7 @@ class WatchWeb:
             parsed.canonical_url,
         )
         return self._redirect(
-            message=f"Queued job #{job.id} for {parsed.canonical_url}. Worker will call Ollama and write to Outline."
+            message=f"Queued job #{job.id} for {parsed.canonical_url}. Worker will call Ollama and write to Obsidian."
         )
 
     async def delete_watch(self, request: Request) -> Response:
@@ -199,7 +199,7 @@ class WatchWeb:
 </head>
 <body>
   <h1>yt-learner watches</h1>
-  <p class="hint">New uploads and playlist additions are learned on the daily scheduler and saved to Outline. The first poll after adding a target records the feed; playlists can backfill on that poll. Learn queues one video now.</p>
+  <p class="hint">New uploads and playlist additions are learned on the daily scheduler and saved to Obsidian. The first poll after adding a target records the feed; playlists can backfill on that poll. Learn queues one video now.</p>
   {banner}
   <form class="inline" method="post" action="{UI_PREFIX}/learn">
     <label for="url">Learn video</label>

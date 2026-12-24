@@ -37,6 +37,7 @@ class ProcessedSource:
     reused_existing: bool
     group_key: str | None = None
     group_title: str | None = None
+    extra_tags: tuple[str, ...] = ()
 
 
 class SourceProcessor:

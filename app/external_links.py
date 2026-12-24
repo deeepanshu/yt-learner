@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 
 from app.db import as_datetime, connect
 
-OUTLINE_PROVIDER = "outline"
+OBSIDIAN_PROVIDER = "obsidian"
 YOUTUBE_CHANNEL_SOURCE = "youtube_channel"
 YOUTUBE_VIDEO_SOURCE = "youtube_video"
 

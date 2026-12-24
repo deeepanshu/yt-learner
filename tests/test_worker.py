@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from app.channel_watches import WatchRepository
 from app.config import Settings
 from app.job_queue import JobQueue
-from app.outline import OutlineError, PublishedNote
+from app.obsidian import ObsidianError, PublishedNote
 from app.pipeline import ProcessedSource
 from app.worker import WorkerService
 
@@ -33,9 +33,9 @@ class FakePublisher:
 
     def publish_source_notes(self, result: ProcessedSource) -> PublishedNote:
         if self.fail:
-            raise OutlineError("api down")
+            raise ObsidianError("api down")
         self.videos.append(result)
-        return PublishedNote(note_id="note1", url="https://outline.example/doc/note1")
+        return PublishedNote(note_id="Learning/AI Channel/Demo.md", url=None)
 
     def publish_question_answer(self, result, *, question: str) -> PublishedNote:
         raise AssertionError("question publish should not run")
@@ -46,14 +46,13 @@ def dummy_settings(database_url: str) -> Settings:
         ollama_api_key="key",
         ollama_model="test-model",
         database_url=database_url,
-        outline_url="http://outline.example",
-        outline_api_key="token",
-        outline_collection_id="collection",
-        outline_ui_url="https://outline.example",
+        obsidian_url="http://obsidian.example:27123",
+        obsidian_api_key="token",
+        obsidian_root_folder="Learning",
     )
 
 
-def test_worker_publishes_notes_to_outline(database_url) -> None:
+def test_worker_publishes_notes_to_obsidian(database_url) -> None:
     repository = WatchRepository(database_url)
     queue = JobQueue(database_url)
     subscription = repository.add_or_update_subscription(
@@ -113,7 +112,64 @@ def test_worker_publishes_notes_to_outline(database_url) -> None:
     assert publisher.videos[0].markdown == "# Learned"
 
 
-def test_worker_fails_job_when_outline_publish_fails(database_url) -> None:
+def test_worker_adds_playlist_tag_for_playlist_watch_job(database_url) -> None:
+    repository = WatchRepository(database_url)
+    queue = JobQueue(database_url)
+    subscription = repository.add_or_update_subscription(
+        source_type="playlist",
+        youtube_source_id="PL1234567890",
+        youtube_source_ref="https://www.youtube.com/playlist?list=PL1234567890",
+        youtube_source_title="AI Agents",
+    )
+    job = queue.enqueue_source(
+        source_url="https://www.youtube.com/watch?v=ply123xyz",
+        source_key="ply123xyz",
+        requested_by="youtube-channel-scheduler",
+        source="youtube_channel_scheduler",
+    )
+    repository.record_discovered_video(
+        subscription_id=subscription.id,
+        video_id="ply123xyz",
+        video_url=job.source_url,
+        title="Playlist Video",
+        published_at=None,
+        owner_channel_id="UC999",
+        owner_channel_title="Owner Channel",
+    )
+    repository.mark_video_enqueued(
+        subscription_id=subscription.id,
+        video_id="ply123xyz",
+        queued_job_id=job.id,
+    )
+    processor = StubProcessor(
+        result=ProcessedSource(
+            learning_record_id=88,
+            source_type="youtube_url",
+            source_key="ply123xyz",
+            title="Playlist Video",
+            url=job.source_url,
+            filename="result.md",
+            markdown="# Learned",
+            reused_existing=False,
+        )
+    )
+    publisher = FakePublisher()
+    service = WorkerService(
+        settings=dummy_settings(database_url),
+        queue=queue,
+        processor=processor,
+        note_publisher=publisher,
+        watch_repository=repository,
+    )
+
+    completed = run_async(service.run_next_job())
+
+    assert completed is not None
+    assert completed.status == "done"
+    assert publisher.videos[0].extra_tags == ("playlist/ai-agents",)
+
+
+def test_worker_fails_job_when_obsidian_publish_fails(database_url) -> None:
     queue = JobQueue(database_url)
     job = queue.enqueue_source(
         source_url="https://www.youtube.com/watch?v=abc123xyz",
@@ -144,7 +200,7 @@ def test_worker_fails_job_when_outline_publish_fails(database_url) -> None:
 
     assert completed is not None
     assert completed.status == "failed"
-    assert completed.error == "I could not save the notes to Outline. Please try again later."
+    assert completed.error == "I could not save the notes to Obsidian. Please try again later."
 
 
 def run_async(awaitable):

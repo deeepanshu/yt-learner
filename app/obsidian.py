@@ -123,9 +123,7 @@ def _default_tags(source_type: str, extra_tags: tuple[str, ...] = ()) -> list[st
 
 def _source_text(result: ProcessedSource) -> str:
     markdown = _remove_duplicate_title_heading(result.markdown, result.title)
-    markdown = _remove_generated_metadata(markdown, result.url)
-    label = "Watch on YouTube" if result.source_type == SOURCE_YOUTUBE_VIDEO else "Open source"
-    return f"[{label}]({result.url})\n\n{markdown}"
+    return _remove_generated_metadata(markdown, result.url)
 
 
 def _remove_generated_metadata(markdown: str, source_url: str) -> str:
@@ -245,7 +243,7 @@ class ObsidianClient:
             updated_at=today,
         )
         body = _source_text(result).rstrip()
-        content = f"{frontmatter}\n\n{body}\n"
+        content = f"{frontmatter}\n{body}\n"
 
         self._put_note(new_path, content)
 

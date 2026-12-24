@@ -193,7 +193,7 @@ def _plan_documents(api_base: str, token: str, target_collections: tuple[str, ..
                 updated_at=updated_at,
             )
             body = _clean_body(text, title, url)
-            content = f"{frontmatter}\n\n{body}\n"
+            content = f"{frontmatter}\n{body}\n"
             planned.append(
                 PlannedDoc(
                     outline_id=str(doc["id"]),

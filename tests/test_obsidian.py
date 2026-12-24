@@ -180,7 +180,7 @@ def test_publish_source_notes_writes_frontmatter_and_cleans_body() -> None:
     assert "  - learning\n  - youtube\n  - playlist/ai" in content
     assert "source_key:" not in content
     assert "status:" not in content
-    assert "[Watch on YouTube](https://www.youtube.com/watch?v=abc123xyz89)" in content
+    assert "[Watch on YouTube](https://www.youtube.com/watch?v=abc123xyz89)" not in content
     assert "# Should You Rewrite Your Entire Codebase Every Week?" not in content
     assert "Source: https://www.youtube.com/watch?v=abc123xyz89" not in content
     assert "Processed: 2026-11-15T03:30:12.894889+00:00" not in content
@@ -294,7 +294,7 @@ def test_article_source_keeps_its_own_link_type_and_tags() -> None:
     content = fake.files[published.note_id]
     assert "type: article" in content
     assert "  - learning\n  - article" in content
-    assert "[Open source](https://example.com/post-1)" in content
+    assert "[Open source](https://example.com/post-1)" not in content
     assert links.get(provider="obsidian", source_type="article", source_key="abc123xyz89") is not None
     assert (
         links.get(provider="obsidian", source_type="youtube_video", source_key="abc123xyz89") is None

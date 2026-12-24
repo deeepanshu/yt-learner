@@ -234,6 +234,23 @@ class WatchRepository:
             str(owner_channel_title) if owner_channel_title is not None else None,
         )
 
+    def get_playlist_title_for_job(self, *, queued_job_id: int) -> str | None:
+        with connect(self.database_url) as conn:
+            row = conn.execute(
+                """
+                SELECT ws.youtube_source_title
+                FROM watched_source_videos AS wsv
+                JOIN watched_sources AS ws ON ws.id = wsv.watched_source_id
+                WHERE wsv.queued_job_id = %s AND ws.source_type = 'playlist'
+                LIMIT 1
+                """,
+                (queued_job_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        title = str(row["youtube_source_title"]).strip()
+        return title or None
+
     def mark_video_existing_learning(
         self, *, subscription_id: int, video_id: str, learning_record_id: int
     ) -> None:

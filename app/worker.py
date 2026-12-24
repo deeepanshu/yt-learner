@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import logging
 import time
+from dataclasses import replace
 from typing import Protocol
 
 from app.channel_watches import WatchRepository
@@ -14,7 +15,7 @@ from app.pipeline import ProcessedSource, SourceProcessor
 from app.storage import OutputStore
 from app.telemetry import NoopTelemetry, configure_logging, configure_telemetry
 from app.transcript import TranscriptFetchError, TranscriptUnavailableError, UnsupportedVideoError
-from app.outline import NotePublisher, OutlineError, build_outline_client
+from app.obsidian import NotePublisher, ObsidianError, build_obsidian_client, slugify_tag
 
 LOGGER = logging.getLogger(__name__)
 
@@ -87,12 +88,16 @@ class WorkerService:
     async def _run_source_job(self, job: Job, started: float) -> Job:
         group_key = job.group_key
         group_title: str | None = None
+        playlist_title: str | None = None
         if self.watch_repository is not None:
             stored_channel_id, group_title = self.watch_repository.get_owner_for_job(
                 queued_job_id=job.id
             )
             if group_key is None:
                 group_key = stored_channel_id
+            playlist_title = self.watch_repository.get_playlist_title_for_job(
+                queued_job_id=job.id
+            )
         result = await self.processor.process_source(
             job.source_url,
             requested_by=job.requested_by,
@@ -100,6 +105,12 @@ class WorkerService:
             group_key=group_key,
             group_title=group_title,
         )
+        if playlist_title:
+            playlist_slug = slugify_tag(playlist_title)
+            if playlist_slug:
+                tag = f"playlist/{playlist_slug}"
+                if tag not in result.extra_tags:
+                    result = replace(result, extra_tags=(*result.extra_tags, tag))
         published = self.note_publisher.publish_source_notes(result)
         done_job = self.queue.mark_done(
             job.id,
@@ -118,7 +129,7 @@ class WorkerService:
             reused_existing=result.reused_existing,
         )
         LOGGER.info(
-            "worker_job_done job_id=%s source=%s learning_record_id=%s reused_existing=%s filename=%s outline_document_id=%s duration_seconds=%.3f",
+            "worker_job_done job_id=%s source=%s learning_record_id=%s reused_existing=%s filename=%s obsidian_note_path=%s duration_seconds=%.3f",
             job.id,
             job.source,
             result.learning_record_id,
@@ -142,8 +153,8 @@ class WorkerService:
             return "I could not fetch the transcript right now. Please try again later."
         if isinstance(exc, UnsupportedVideoError):
             return "The video looks private, unavailable, or unsupported."
-        if isinstance(exc, OutlineError):
-            return "I could not save the notes to Outline. Please try again later."
+        if isinstance(exc, ObsidianError):
+            return "I could not save the notes to Obsidian. Please try again later."
         if isinstance(exc, ExtractionError):
             return "The extraction failed while calling Ollama. The transcript was saved for debugging."
         return "The extraction failed while calling Ollama. Try again later."
@@ -152,8 +163,8 @@ class WorkerService:
         if isinstance(exc, ExtractionError):
             LOGGER.exception("Ollama extraction failure for job %s", job.id)
             return
-        if isinstance(exc, OutlineError):
-            LOGGER.exception("Outline publish failure for job %s", job.id)
+        if isinstance(exc, ObsidianError):
+            LOGGER.exception("Obsidian publish failure for job %s", job.id)
             return
         LOGGER.exception("Unhandled processing failure for job %s", job.id)
 
@@ -186,7 +197,7 @@ def main() -> int:
     queue = JobQueue(settings.database_url)
     processor = build_processor(settings)
     watch_repository = WatchRepository(settings.database_url)
-    note_publisher = build_outline_client(settings)
+    note_publisher = build_obsidian_client(settings)
     service = WorkerService(
         settings=settings,
         queue=queue,
